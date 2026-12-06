@@ -133,3 +133,15 @@ and the keeping, to change it:
   *Laser map…* can already make. The simulator already models the temperature controller.
 - Rules: off unless chosen for a laser; the temperature only within a small window around where it was
   set, and in small, slow steps, settled before anything else moves; put back on failure.
+
+## Since round 2, on main: gently
+
+December, from three days of Sirius's records (739 nm, an SHG stage, a mode a few hundredths of a mA wide):
+the recovery found its right mode within seconds, then pushed the laser off it looking for the mode's edges
+and chasing an SHG peak one sweep reads to a third only. Now, as it comes (`HopParams.probe` off; README,
+*Gently*): on its right mode, single-mode and on target, a laser is left as it is. Nothing is stepped to
+test margins, the current is not parked at the top end of its mode, a sweep that looks single-mode is taken
+at its word, an SHG lock with three quarters of the optimum's signal is handed back, the reset goes back to
+the current it ran at, and a keeping's probes are as small as its laser has taught it. Keep to that in
+anything new: the person at the laser judges a recovery by how little it disturbs a laser that is already
+back.

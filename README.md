@@ -491,7 +491,20 @@ re-centered mode holds.
 
 ![mode-hop recovery](docs/modehop.png)
 
-Right-click a channel ▸ **Mode-hop recovery…**:
+Right-click a channel ▸ **Mode-hop recovery…**. It opens on what one sets for a laser: who locks it,
+whether it has an SHG stage, the method (with a line saying what that comes to *for this laser*), its
+optimum, its nominal current and the windows its current and piezo stay within, and *Step by step*.
+Everything else is under **More settings ▾** (what counts as a hop, keeping it off the edge of its mode,
+how it gets back onto its mode, lasing, the cavity lock, what it has learned), and comes as it should be
+for most lasers.
+
+**What to pick.** *Locked by*: who holds the laser on its frequency. *This program, to the wavemeter*
+for a laser whose row says *Lock*; *its DLC pro, to a cavity* for one its DLC pro locks (PDH, FALC),
+whose row says *Relock*. A laser an **SLS unit** locks (*SLS lock…*: a PLL beat lock, or an SLS Laser
+Servo) has nothing to choose there: the dialog says so, and its recovery lets that lock go, puts the
+laser back on its mode and on target, and has it locked again. *It has an SHG stage*: ticked for a
+TA-SHG or DL-SHG pro. *Method*: leave it on *automatic* (with an SHG stage, the catch; else by its
+laser's model if it has one; else a map), unless you have a reason.
 
 * **Locked by**: *this program, to the wavemeter*, or *its DLC pro, to a cavity*
   (a DLC pro lock with PDH and FALC, say).
@@ -558,6 +571,10 @@ Right-click a channel ▸ **Mode-hop recovery…**:
 * **Before it hops**: *Keep it off the edge of its mode: locked, its signal dipping by 2 %: the
   current trimmed, slowly, its locks on, until it is back up, and 0.05 mA further*. Unticked as it
   comes. See *Kept off the edge of its mode* below.
+* **Look for the edges of its mode on the way (as before December)**: unticked as it comes. See
+  *Gently* below. Ticked: its current parked at the top end of its mode, its margins checked by stepping
+  its current, every SHG peak read under the catch's bar trimmed for, a keeping's probes twice and four
+  times as far if the first does not tell.
 * **Sweeps ramped steadily, read on the way; no write moves the current more than 0.02 mA, the piezo
   0.1 V** (unticked as it comes: tick it for one laser first). See *Ramps, not steps* below.
   Unticked: a step at a time, a reading after each, every move in writes of 0.2 mA at most (the
@@ -758,6 +775,35 @@ samples as TOPTICA's 'Scope, Lock, and Recorder Binary Data' blocks, channel 1 i
 as TOPTICA's SDK has them; how often it samples is measured, not taken from its settings. The
 first lines in the console say whether it works (*watching Fine In 1 with the DLC pro's recorder,
 1.00 ms samples*).
+
+### Gently
+
+Since December a recovery does what a hand would, and no more (*Look for the edges of its mode on the
+way*, under *More settings*, unticked as it comes). On Sirius (739 nm, a mode a few hundredths of a mA
+wide where it runs) three days of records showed what the rest cost: 14 recoveries had it back on its
+right mode, single-mode, within some 6 s of the hop, and three of those then ended ten minutes later with
+no recovery at all; a hundred trims of its current and 53 parkings at the top end of its mode on the way.
+
+* **On its right mode, single-mode and on target, it is left as it is.** Its current is not parked at
+  the top end of its mode (up until its SHG peak falls, and back two steps), and its margins are not
+  tested by stepping its current half a mA either way: a narrow mode hops for either, and does not come
+  back.
+* **A sweep that looks single-mode is taken at its word.** One sweep reads a narrow SHG peak's height
+  to a third only (Sirius's read 0.61 to 1.04 of the optimum's in one place, its signal locked 0.93 to
+  0.96 each time); its area and its side peaks tell. A peak read under *Catch … % of the optimum's* is
+  trimmed for only if its sweep does not look single-mode (twice), or reads under half.
+* **Its SHG cavity locked with three quarters of the optimum's signal is a laser recovered.** It is
+  handed back, and the row says how much (*take the optimum again* if that is how it runs now). On 5
+  December a laser on target at 0.88 of an optimum two days old was thrown away for not being 0.9.
+* **The reset goes back where it ran.** The piezo to where it was last on target, and the current to
+  what it ran at there (not the optimum's current at that piezo voltage: its mode's place in the
+  current goes with the piezo, and Sirius's keepings had moved it 0.3 mA).
+* **The piezo onto the target as by hand**: far away in moves of two *Walk* steps, then six tenths of
+  what is left each time, and the last of it whole: slower towards the end.
+* **Caught coming down**, it is at the top edge of its mode: two steps further in, no more; its other
+  edge is not looked for.
+
+Ticked, all is as it was before (the older tests run so).
 
 ### What happens after a hop
 
@@ -1283,6 +1329,14 @@ What can go wrong on the way, and what is done:
   first). A recovery, which has the laser to itself, goes on writing from where it was;
 * a laser an SLS PLL holds whose guard acts meanwhile (its master's lock lost): the keeping is dropped,
   and the guard's recovery is a recovery.
+
+**It learns how far it may go.** A keeping first moves the current 0.05 mA one way to see which way its
+signal comes back up. On a mode narrower than that (Sirius's: 0.02 mA) that is over its edge: in three
+days, 33 of 142 keepings lost its signal, its SHG lock or its mode so. Now what a keeping finds is kept
+with the laser (*Learned*): a mode found narrow, its next keepings probe no further than it is wide; one
+that lost it moving the current, half as far the next time (0.005 mA at the least), and no keeping at
+all for an hour, two the next time in a row, up to a day (the row says so). And it goes no further than
+that one probe either way (twice and four times as far only with *Look for the edges of its mode*).
 
 A keeping writes **nothing but the current**, 0.005 mA a write, within its window; it is not a recovery
 and does not count towards *At most … recoveries an hour*; step by step, it asks before it moves

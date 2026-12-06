@@ -24,10 +24,13 @@ I0, V0 = 150.0, 70.0
 class HopParams(modehop.HopParams):
     """The settings these tests are written for: a step at a time, a reading after each (smooth off), a move's
     writes as large as they may be (STEP_MAX, the piezo's whole), as before the sweeps were ramped; the ramped ones
-    have tests of their own (test_sweep.py)."""
+    have tests of their own (test_sweep.py). And its mode's edges looked for (probe: the current parked at the top
+    end of its mode, the margins checked by stepping it), as before December; as it comes (gently) has tests of its
+    own (test_gentle.py)."""
     smooth: "bool" = False
     fine: "float" = STEP_MAX
     fine_v: "float" = 0.0
+    probe: "bool" = True
 
 
 class Loopback(DLCPro):

@@ -89,6 +89,8 @@ def volts(x: float, scale: float = 0.0) -> str:
 class CavitySteps:
     SHG_LOCK_S = 10.0   # s for the SHG cavity to lock
     DIP = 0.03          # its SHG signal locked this much below usual: dipping, perhaps (the top of its mode)
+    FAIR_LOCK = 0.75    # the catch: its SHG cavity locked, its signal this share of the optimum's at least: handed
+    #                     back as it is (short of catch_min: said), not caught again for it (with probe: catch_min)
     LOCK_S = 20.0       # s for the cavity lock to report locked
     PEAK_LOOKS = 4      # scans looked at, at most, to tell the right cavity peak
     SETTLE_S = 0.5      # s after starting a scan or changing a scope channel, for fresh traces
@@ -397,6 +399,13 @@ class CavitySteps:
         floor = s.floor if catch and s is not None and s.seen else 0.0
         least = self.p.catch_min if catch else cavity.AREA_MIN
         share = (top - floor) / (usual - floor) if usual > floor and top else 1.0
+        if catch and not self.p.probe and min(least, self.FAIR_LOCK) <= share < least:
+            # (on its right mode, on target, its SHG cavity locked and most of its signal there: that is a laser
+            # recovered; an optimum taken days ago is not a bar to be thrown off its mode for)
+            self.shg_text = f"SHG signal {share:.2f} of the optimum's"
+            self.note(f"SHG cavity locked, its intra-cavity signal {top:.3f} V, {share:.2f} of the optimum's (short "
+                      f"of {least:g}: handed back as it is; if this is how it runs now, take the optimum again)")
+            return True
         if share < least:
             if catch and s is not None and s.top > 0 and top > floor and not self.explored:
                 # its sweep made more of the peak than the signal locked shows: from now on, as the signal locked
@@ -1232,8 +1241,11 @@ def setup_report(client, laser: int, hop, lp, model=None) -> list:
             catch = hop.how() == "catch" and hop.opt_shg > 0
             add("info", (f"intra-cavity signal locked, usually {hop.shg_lock:.3f} V: " if hop.shg_lock else
                          "its usual intra-cavity signal locked is learned while it runs: ")
-                + (f"a recovery's SHG lock must come within {100 * (1 - hop.catch_min):.0f} % of the optimum's "
-                   f"({hop.opt_shg:.3f} V), else it is caught again" if catch else
+                + (f"a recovery's SHG lock within {100 * (1 - hop.catch_min):.0f} % of the optimum's "
+                   f"({hop.opt_shg:.3f} V) is as it should be"
+                   + (", else it is caught again" if hop.probe else
+                      f"; with {100 * CavitySteps.FAIR_LOCK:.0f} % of it at least it is handed back all the same, "
+                      f"and says so; with less, it is caught again") if catch else
                    f"a recovery's SHG lock must come up to {cavity.AREA_MIN:g} of that, else the master is not "
                    "single-mode (two modes alike look like one in a sweep) and the current is trimmed")
                 + f"; watched, its average over 10 s below {hop.lock_min:g} of it starts a recovery")
@@ -1258,7 +1270,19 @@ def setup_report(client, laser: int, hop, lp, model=None) -> list:
 
     add("head", "Finding a mode on target")
     how = hop.how(model=model is not None)
-    if how == "catch":
+    if how == "catch" and not hop.probe:
+        add("info", f"catch, as by hand, gently: back onto the right mode (the one it was on target on before it "
+                    f"hopped) by the current: up to the top of its window, then down {hop.step:g} mA at a time until "
+                    f"the laser is on it and its SHG sweep looks single-mode (or its peak is within "
+                    f"{100 * (1 - hop.catch_min):.0f} % of the optimum's), and {mh.Recenter.GO_IN} steps further in. "
+                    f"Not caught in {hop.catch_tries} goes, the same from where it was last on target as it should be "
+                    f"(within the last 15 min; else from the optimum's piezo voltage) + and - {hop.pc_try:g} V; then "
+                    f"the piezo onto the target in moves of {mh.Recenter.WALK_FAR * hop.walk_step:g} V at most, "
+                    f"smaller towards the end. On its right mode, single-mode and on target it is left as it is: its "
+                    f"current is not parked at the top end of its mode, nor trimmed for a peak one sweep reads low "
+                    f"(More settings: Look for the edges of its mode). Not to be had at all: the mode it is on walked "
+                    f"onto the target instead (walk)")
+    elif how == "catch":
         add("info", f"catch, as by hand: back onto the right mode (the one it was on target on before it hopped) by "
                     f"the current: up to the top of its window, then down {hop.step:g} mA at a time until the laser is "
                     f"on it and its SHG peak (the tallest resonance in the SHG sweep, between samples) is within "

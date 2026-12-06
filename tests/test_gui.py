@@ -266,6 +266,34 @@ def test_hop_dialog_keeping_its_mode_and_ramped_sweeps(app):
     d = gui.HopDialog(None, ch)
     assert d.keep.isChecked() and d.keep_dip.value() == 5.0 and d.smooth.isChecked() and d.fine.value() == 0.05
     assert d.fine.isEnabled() and d.fine_v.isEnabled()
+    # its mode's edges are not looked for, as it comes; ticked, kept
+    assert not d.probe.isChecked() and d.params().probe is False and "left as it is" in d.probe.toolTip()
+    d.probe.setChecked(True)
+    assert d.params().probe is True and HopParams.from_dict(d.params().to_dict()).probe is True
+
+
+def test_hop_dialog_says_what_the_method_comes_to_and_who_locks_it(app):
+    """What to pick is said where it is picked: the method chosen, as it comes out for this laser (automatic: catch
+    with an SHG stage, its model if it has one, else map); and a laser an SLS unit locks has nothing to choose under
+    Locked by: it says so."""
+    from wmlock.engine import Channel
+
+    ch = Channel(5, {"link": {"device": "192.168.1.30", "laser": 1}, "hop": {"enabled": True}})
+    d = gui.HopDialog(None, ch)
+    assert d.who.isEnabled() and d.method_info.text().startswith("for this laser: map: its current swept")
+    d.shg.setChecked(True)
+    assert d.method_info.text().startswith("for this laser: catch: its current up and back down")
+    d.shg.setChecked(False)
+    d.method.setCurrentIndex([k for k, _ in gui.HopDialog.METHOD].index("model"))
+    said = d.method_info.text()
+    assert said.startswith("for this laser: map:") and "not model: it has no model" in said
+    ch = Channel(5, {"link": {"device": "192.168.1.30", "laser": 1}, "hop": {"enabled": True, "cavity": True},
+                     "sls": {"kind": "pll", "host": "192.168.1.60", "master": 2}})
+    assert ch.sls.on
+    d = gui.HopDialog(None, ch)
+    assert not d.who.isEnabled() and d.who.currentIndex() == 0 and d.params().cavity is False
+    texts = [w.text() for w in d.findChildren(QtWidgets.QLabel)]
+    assert any("an SLS PLL beat-locks it to its master" in t and "nothing to choose here" in t for t in texts)
 
 
 def test_hop_dialog_fits_the_screen_with_ok_and_cancel_in_view(app):
@@ -277,6 +305,16 @@ def test_hop_dialog_fits_the_screen_with_ok_and_cancel_in_view(app):
     free = QtGui.QGuiApplication.primaryScreen().availableGeometry()  # (offscreen: 800 x 800, too small for it all)
     area = d.findChild(QtWidgets.QScrollArea)
     bb = d.findChild(QtWidgets.QDialogButtonBox)
+    # as it opens: what one sets for a laser (who locks it, its SHG stage, the method, its optimum, its current and
+    # piezo, step by step); the rest folded away under More settings
+    assert d.more.isHidden() and d.more_btn.text().startswith("More settings")
+    short = area.widget().sizeHint().height()
+    assert not d.who.isHidden() and not d.method.isHidden() and not d.confirm.isHidden() and not d.i_nom.isHidden()
+    assert d.method_info.text().startswith("for this laser: catch: its current up and back down")
+    d.more_btn.setChecked(True)
+    app.processEvents()
+    assert not d.more.isHidden() and d.more_btn.text().startswith("Fewer settings")
+    assert area.widget().sizeHint().height() > 2 * short
     assert area.widget().sizeHint().height() > free.height()  # (its settings do not all fit: they scroll...)
     assert d.width() <= free.width() and d.height() <= free.height() and d.minimumSizeHint().height() < 300
     assert bb.parent() is d and not area.isAncestorOf(bb)  # (...and OK and Cancel, below them, never scroll away)
@@ -307,7 +345,7 @@ def test_hop_dialog_offers_the_lasers_model(app):
     assert d.model_info.text() == ("its laser's model: from map 3.sqlite (2026-10-25 10:00), 77% of that map's points "
                                    "on the right mode")
     d.method.setCurrentIndex(0)
-    assert d.params().method == "auto" and d.method.currentText().startswith("its model, if it has one and no SHG")
+    assert d.params().method == "auto" and d.method.currentText().startswith("automatic: with an SHG stage, catch")
 
 
 def test_hop_dialog_shows_the_optimum_and_takes_it(app):

@@ -412,13 +412,14 @@ def test_a_laser_whose_scan_drives_its_current_recovers_by_its_scan_offset(quiet
 
 @pytest.mark.parametrize("reset", [3.0, 0.0], ids=["reset", "goes"])
 def test_shg_laser_put_back_on_the_right_peak(quiet_demo, tmp_path, reset):
-    """Its lock on the next peak: relocked, the current parked high on its mode first. Then the master hops: back on
-    its right mode by a reset (as by hand: the current 3 mA up and down to the optimum's), or without it, caught by
-    the goes up and down within its window."""
+    """Its lock on the next peak: relocked, the current parked high on its mode first (its mode's edges looked for:
+    probe, as before December; as it comes, test_gentle.py). Then the master hops: back on its right mode by a reset
+    (as by hand: the current 3 mA up and down to the optimum's), or without it, caught by the goes up and down within
+    its window."""
     demo, dlc = quiet_demo, quiet_demo.dlcs[2]
     shg = demo.laser(demo.SHG)
     e, ch = hop_engine(demo, demo.SHG, dlc.key, 1, dict(enabled=True, cavity=True, shg=True, step=0.2,
-                                                        reset_up=reset), log_path=tmp_path / "log.jsonl")
+                                                        reset_up=reset, probe=True), log_path=tmp_path / "log.jsonl")
     try:
         e.engage(demo.SHG)  # Relock: watch it
         assert ch.state == "on" and not ch.lock.active  # watched, not locked to the wavemeter

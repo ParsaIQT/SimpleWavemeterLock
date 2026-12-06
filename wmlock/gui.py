@@ -9,6 +9,7 @@ same view.py that paints the rows here) and adjusted by asking them.
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import html
 import math
@@ -1475,20 +1476,28 @@ class HopDialog(QtWidgets.QDialog):
     RELOCK = (("auto", "as its DLC pro is set: by lockpoint, unless it locks without one"),
               ("lockpoint", "pick the right peak and select it as the lockpoint, as by hand"),
               ("plain", "re-enable the lock and let it find its resonance"))
-    METHOD = (("auto", "its model, if it has one and no SHG stage; else catch with an SHG stage, else map"),
-              ("catch", "catch: back onto its own mode by the current (up, then down until it is on it: its SHG peak "
-                        "back; already on it, its current to the top end of where the mode is at its best; with the "
-                        "wavemeter alone, parked in the middle of where its mode holds), then the piezo onto the "
-                        "target"),
+    METHOD = (("auto", "automatic: with an SHG stage, catch; else by its model, if it has one; else map"),
+              ("catch", "catch: back onto the mode it ran on by its current (up, then down until it is on it again: "
+                        "its SHG sweep single-mode; with the wavemeter alone, parked in the middle of where its mode "
+                        "holds), then the piezo onto the target, slower towards the end; on its mode and on target, it "
+                        "is left as it is"),
               ("walk", "walk: single mode first, then the piezo slowly onto the target, as by hand"),
               ("map", "map: sweep the current over the window, up and down, and pick the best mode"),
               ("model", "model: its laser's model, fitted to its last map, says where a mode is on target and holds "
                         "best (its own, or another at another piezo voltage) and which way to come to it; a map here "
                         "first, to see how far its modes moved"),
-              ("learned", "learned: a policy learned for its laser's model (thousands of simulated hops of lasers like "
-                          "it) flies its current back onto its right mode, reading on the way: seconds; where that "
-                          "does not get it back, or it has no model, or it has an SHG stage or is locked by its DLC "
-                          "pro: as auto"))
+              ("learned", "learned (experimental): a policy learned for its laser's model (thousands of simulated hops "
+                          "of lasers like it) flies its current back onto its right mode, reading on the way: "
+                          "seconds; where that does not get it back, or it has no model, or it has an SHG stage or is "
+                          "locked by its DLC pro: as automatic"))
+    HOW = {"catch": "catch: its current up and back down onto the mode it ran on, then the piezo onto the target",
+           "walk": "walk: the mode it is on made single-mode, then the piezo onto the target",
+           "map": "map: its current swept over its window, the best mode put on the target",
+           "model": "by its model: back where it was on target, else where its model has a mode on target",
+           "learned": "by its policy, learned from its model: its current flown back onto its right mode"}
+    WHY_NOT = {"model": "it has no model: Its laser's model from a map…",
+               "learned": "that needs a model, no SHG stage, and this program's lock; or its policy is not learned yet",
+               "catch": "", "walk": "", "map": ""}
 
     def __init__(self, parent, ch, take=None):
         """take: take the optimum now (Engine.take_optimum for this channel), if it can be."""
@@ -1531,9 +1540,52 @@ class HopDialog(QtWidgets.QDialog):
         self.who.addItems(["this program, to the wavemeter", "its DLC pro, to a cavity (PDH / FALC)"])
         self.who.setCurrentIndex(1 if p.cavity else 0)
         form.addRow("Locked by", self.who)
+        sls = getattr(ch, "sls", None)
+        self._sls = bool(sls is not None and sls.on)
+        if self._sls:  # (an SLS unit locks it, not its DLC pro: nothing to choose here)
+            self.who.setCurrentIndex(0)
+            self.who.setEnabled(False)
+            what = ("an SLS PLL beat-locks it to its master" if sls.kind == "pll" else
+                    "an SLS Laser Servo locks it to its cavity")
+            form.addRow("", Text(f"{what} (right-click › SLS lock…): nothing to choose here. A recovery lets that "
+                                 "lock go, puts the laser back on its mode\nand on target as below, and has it "
+                                 "locked again.", "dim"))
         self.shg = QtWidgets.QCheckBox("It has an SHG stage: check its mode in the SHG cavity, and relock that")
         self.shg.setChecked(p.shg)
         form.addRow(self.shg)
+        self.method = QtWidgets.QComboBox()
+        self.method.addItems([label for _, label in self.METHOD])
+        self.method.setCurrentIndex(next((k for k, (key, _) in enumerate(self.METHOD) if key == p.method), 0))
+        long_items(self.method)
+        form.addRow("Method", self.method)
+        self.method_info = Text("", "dim")
+        self.method_info.setWordWrap(True)
+        form.addRow("", self.method_info)
+        md = getattr(ch, "model_dict", None)
+        has = md is not None and md.get("laser") == [ch.device, ch.laser]
+        self.model_info = Text(f"its laser's model: from {md.get('from', '?')} ({md.get('t', '?')}), "
+                               f"{md.get('right', 0):.0%} of that map's points on the right mode" if has else
+                               "its laser's model: none yet (map it: Laser map…, its model fitted at the end)", "dim")
+        self.model_info.setWordWrap(True)
+        form.addRow("", self.model_info)
+        self.optimum = Text("", "dim")
+        self._cleared = False
+        self._opt_seen = None
+        take_btn = QtWidgets.QPushButton("Take now")
+        take_btn.setEnabled(take is not None and bool(ch.device))
+        take_btn.setToolTip("The laser as it is now is at its optimum, set by hand: its current, piezo voltage and SHG "
+                            "signal locked\nare what the catch goes back to (taken by itself the first time Relock is "
+                            "clicked).")
+        if take is not None:  # (with an SHG stage as ticked here, OK'd or not)
+            take_btn.clicked.connect(lambda: take(self.shg.isChecked()))
+        clear = QtWidgets.QPushButton("Clear")
+        clear.setToolTip("Forget it: taken again the next time Relock is clicked")
+        clear.clicked.connect(self._clear_optimum)
+        form.addRow("Optimum", row(self.optimum, take_btn, clear))
+        self._show_optimum()
+        self._timer = QtCore.QTimer(self)  # (taken now: it comes in a moment later)
+        self._timer.timeout.connect(self._show_optimum)
+        self._timer.start(300)
 
         heading("Current and piezo")
         self.i_nom = number(p.i_nom or (ch.current or 0.0), 0, 10000, 3, 0.1)
@@ -1548,6 +1600,20 @@ class HopDialog(QtWidgets.QDialog):
                                                 "mA above nominal (and the controller's limit)"))
         self.v_window = number(p.v_window, 0.5, 100, 1, 0.5)
         form.addRow("Piezo moves at most", row(self.v_window, "V per recovery, inside the lock's offset limits"))
+        self.confirm = QtWidgets.QCheckBox("Step by step: ask me before each step (for the first runs on a laser)")
+        self.confirm.setChecked(p.confirm)
+        form.addRow(self.confirm)
+
+        self.more_btn = QtWidgets.QPushButton("More settings ▾")
+        self.more_btn.setCheckable(True)
+        form.addRow(row(self.more_btn, "what counts as a hop, keeping it off the edge of its mode, how it gets back, "
+                        "lasing, the cavity lock"))
+        self.more = QtWidgets.QWidget()  # (the rest: there for whoever wants it, out of the way otherwise)
+        basics, form = form, QtWidgets.QFormLayout(self.more)
+        form.setContentsMargins(0, 0, 0, 0)
+        basics.addRow(self.more)
+
+        heading("What counts as a hop")
         self.tolerance = number(p.tolerance, 5, 100000, 0, 10)
         self.grace = number(p.grace, 0.2, 60, 1, 0.5)
         form.addRow("A hop is", row("off target by more than", self.tolerance, "MHz for", self.grace, "s"))
@@ -1578,19 +1644,7 @@ class HopDialog(QtWidgets.QDialog):
                              "target, by itself\n(0.005 mA a write, within its window), and has not been tried on the "
                              "real laser yet. Step by step (below),\nit asks first.")
 
-        heading("Finding a mode on target")
-        self.method = QtWidgets.QComboBox()
-        self.method.addItems([label for _, label in self.METHOD])
-        self.method.setCurrentIndex(next((k for k, (key, _) in enumerate(self.METHOD) if key == p.method), 0))
-        long_items(self.method)
-        form.addRow("Method", self.method)
-        md = getattr(ch, "model_dict", None)
-        has = md is not None and md.get("laser") == [ch.device, ch.laser]
-        self.model_info = Text(f"its laser's model: from {md.get('from', '?')} ({md.get('t', '?')}), "
-                               f"{md.get('right', 0):.0%} of that map's points on the right mode" if has else
-                               "its laser's model: none yet (map it: Laser map…, its model fitted at the end)", "dim")
-        self.model_info.setWordWrap(True)
-        form.addRow("", self.model_info)
+        heading("Getting back onto its mode")
         self.catch_pct = number(round(100 * (1 - p.catch_min)), 1, 60, 0, 1)
         self.catch_tries = QtWidgets.QSpinBox()
         self.catch_tries.setRange(1, 10)
@@ -1638,24 +1692,6 @@ class HopDialog(QtWidgets.QDialog):
                                "where it was. 0: never.\nA laser an SLS PLL holds (Sirius), its piezo trimmed (SLS "
                                "lock…): its piezo moves with its current, its PLL\nholding it on its frequency all "
                                "along (as learned: how its PLL's fast output follows each).")
-        self.optimum = Text("", "dim")
-        self._cleared = False
-        self._opt_seen = None
-        take_btn = QtWidgets.QPushButton("Take now")
-        take_btn.setEnabled(take is not None and bool(ch.device))
-        take_btn.setToolTip("The laser as it is now is at its optimum, set by hand: its current, piezo voltage and SHG "
-                            "signal locked\nare what the catch goes back to (taken by itself the first time Relock is "
-                            "clicked).")
-        if take is not None:  # (with an SHG stage as ticked here, OK'd or not)
-            take_btn.clicked.connect(lambda: take(self.shg.isChecked()))
-        clear = QtWidgets.QPushButton("Clear")
-        clear.setToolTip("Forget it: taken again the next time Relock is clicked")
-        clear.clicked.connect(self._clear_optimum)
-        form.addRow("Optimum", row(self.optimum, take_btn, clear))
-        self._show_optimum()
-        self._timer = QtCore.QTimer(self)  # (taken now: it comes in a moment later)
-        self._timer.timeout.connect(self._show_optimum)
-        self._timer.start(300)
         self.reach = number(p.reach, 0.5, 100, 1, 0.5)
         self.walk_step = number(p.walk_step, 0.05, 5, 2, 0.1)
         form.addRow("Walk", row("from a single-mode mode within", self.reach, "GHz (walk), in", self.walk_step,
@@ -1680,6 +1716,15 @@ class HopDialog(QtWidgets.QDialog):
         for box in (self.fine, self.fine_v):  # (the ramps' own: they count only ticked)
             box.setEnabled(p.smooth)
             self.smooth.toggled.connect(box.setEnabled)
+        self.probe = QtWidgets.QCheckBox("Look for the edges of its mode on the way (as before December)")
+        self.probe.setChecked(p.probe)
+        form.addRow(self.probe)
+        self.probe.setToolTip("Unticked (as it comes): a laser back on its right mode, single-mode and on target is "
+                              "left as it is.\nIts current is not parked at the top end of its mode, its margins are "
+                              "not tested by stepping its current,\nand an SHG peak that one sweep reads low is "
+                              "not trimmed for (a sweep that looks single-mode is taken at its word).\nTicked: all "
+                              "of that is done, as it was: it finds more room on a wide mode, and pushes a narrow "
+                              "one off.")
 
         heading("Lasing")
         self.seed = QtWidgets.QLineEdit(p.seed)
@@ -1733,9 +1778,6 @@ class HopDialog(QtWidgets.QDialog):
                                  "the controller (and of TOPAS, which shares it).")
         self.drop_ms = number(p.drop_ms, 0.1, 20.0, 2, 0.25)
         form.addRow(row(self.dropouts, self.drop_ms, "ms"))
-        self.confirm = QtWidgets.QCheckBox("Step by step: ask me before each step (for the first runs on a laser)")
-        self.confirm.setChecked(p.confirm)
-        form.addRow(self.confirm)
         self.forget = False
         learned = self._learned(p)
         if learned:
@@ -1746,6 +1788,7 @@ class HopDialog(QtWidgets.QDialog):
             forget = QtWidgets.QPushButton("Forget")
             forget.clicked.connect(self._forget)
             form.addRow("Learned", row(self.learned, forget))
+        form = basics
         form.addRow(Text("On failure everything goes back to where it was (the current down slowly), except that "
                          "the cavity lock stays off,\nand a laser that stopped lasing stays where it lases. "
                          "Right-click the channel: Check setup… reads what a recovery\nwould use; nothing is written.",
@@ -1755,11 +1798,39 @@ class HopDialog(QtWidgets.QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         outer.addWidget(bb)
+        self._outer, self._body, self._area, self._bb = outer, body, area, bb
         self.who.currentIndexChanged.connect(self._who)
         self._who()
-        want, m = body.sizeHint(), outer.contentsMargins()
-        fit_screen(self, want.width() + m.left() + m.right() + area.verticalScrollBar().sizeHint().width(),
-                   want.height() + m.top() + m.bottom() + outer.spacing() + bb.sizeHint().height())
+        for changed in (self.method.currentIndexChanged, self.who.currentIndexChanged, self.shg.toggled):
+            changed.connect(self._method)
+        self._method()
+        self.more.setVisible(False)
+        self.more_btn.toggled.connect(self._more)
+        self._fit()
+
+    def _fit(self):
+        """As large as what it shows now wants, or as the screen has room for."""
+        self._body.layout().activate()
+        want, m = self._body.sizeHint(), self._outer.contentsMargins()
+        fit_screen(self, want.width() + m.left() + m.right() + self._area.verticalScrollBar().sizeHint().width(),
+                   want.height() + m.top() + m.bottom() + self._outer.spacing() + self._bb.sizeHint().height())
+
+    def _more(self, on: bool):
+        self.more.setVisible(on)
+        self.more_btn.setText("Fewer settings ▴" if on else "More settings ▾")
+        self._fit()
+
+    def _method(self, *_):
+        """What the method chosen comes to for this laser as it is set here, in a line."""
+        key = self.METHOD[self.method.currentIndex()][0]
+        ch, shg, cavity = self.ch, self.shg.isChecked(), self.who.currentIndex() == 1
+        md = getattr(ch, "model_dict", None)
+        model = md is not None and md.get("laser") == [ch.device, ch.laser]
+        how = dataclasses.replace(self._p, method=key, shg=shg, cavity=cavity).how(
+            model=model, policy=getattr(ch, "policy", None) is not None)
+        self.method_info.paint(f"for this laser: {self.HOW.get(how, how)}"
+                               + ("" if how == key or key == "auto" else f" (not {key}: {self.WHY_NOT.get(key, '')})"),
+                               "dim")
 
     @staticmethod
     def _learned(p: HopParams) -> str:
@@ -1788,6 +1859,8 @@ class HopDialog(QtWidgets.QDialog):
             out.append(f"SHG signal {p.shg_lock:.3f} V locked")
         if p.shg_ratio:
             out.append(f"SHG peak in a sweep {p.shg_ratio:.2f} of the signal locked")
+        if p.keep_probe:
+            out.append(f"a keeping moves its current {p.keep_probe:g} mA at most to see which way")
         return ", ".join(out)
 
     def _show_optimum(self):
@@ -1854,7 +1927,8 @@ class HopDialog(QtWidgets.QDialog):
             ease_step=round(self.ease_step.value(), 4), upkeep=self.upkeep.value(),
             upkeep_back=round(self.upkeep_back.value(), 4), keep=self.keep.isChecked(),
             keep_dip=round(self.keep_dip.value() / 100, 4), keep_back=round(self.keep_back.value(), 4),
-            smooth=self.smooth.isChecked(), fine=round(self.fine.value(), 4), fine_v=round(self.fine_v.value(), 3))
+            smooth=self.smooth.isChecked(), fine=round(self.fine.value(), 4), fine_v=round(self.fine_v.value(), 3),
+            probe=self.probe.isChecked())
         if not self.forget:
             for name in HopParams.LEARNED:
                 setattr(out, name, getattr(p, name))

@@ -255,6 +255,8 @@ class ModeWatch:
     GAP = 15.0         # s after a keeping that mended it before the next
     WAIT = 300.0       # s after one that did not: doubled each time in a row...
     WAIT_MAX = 7200.0  # ...up to this
+    LOST = 3600.0      # s after one that lost its signal, its lock or its mode moving the current: doubled each time
+    LOST_MAX = 86400.0  # in a row, up to this (a laser that cannot be kept so is left alone)
 
     def __init__(self):
         self.signals = {"shg": Level(), "fringes": Level()}
@@ -311,13 +313,18 @@ class ModeWatch:
         self.last = worst or self.last
         return worst
 
-    def kept(self, now: float, mended: bool, way: int = 0, rebase: bool = False, level: float | None = None):
+    def kept(self, now: float, mended: bool, way: int = 0, rebase: bool = False, level: float | None = None,
+             lost: bool = False):
         """How the keeping the alarm started went: mended (the current brought the signal back up; way: which way it
         went; 0: it was back up by itself, nothing moved: a signal that dips now and then is looked at less and less
         often, GAP doubled each time up to WAIT; level: what the signal is there, back up: what it should be at
         that current, from now on), or not (rebase: the current made no difference either way: the signal as it is
-        now is how it is)."""
-        if mended and not way:
+        now is how it is; lost: moving the current lost its signal, its lock or its mode: not again for LOST, twice
+        as long each time in a row)."""
+        if lost:
+            self.wait = min(max(2 * self.wait, self.LOST), self.LOST_MAX)
+            self.next = now + self.wait
+        elif mended and not way:
             self.idle = min(2 * self.idle, self.WAIT) if self.idle else self.GAP
             self.wait, self.next = 0.0, now + self.idle
         elif mended:

@@ -272,8 +272,10 @@ def test_the_wrong_way_first_it_turns_round_the_moment_its_signal_falls():
     assert rig.second_mode() == 0.0 and locked.locked()
 
 
-def test_a_signal_low_for_another_reason_is_left_alone_and_taken_for_what_it_is():
-    rig, locked, p, alarm = shg_bench(2, into=0.0)
+@pytest.mark.parametrize("probe,far", [(False, 1), (True, Recenter.KEEP_PROBES[-1])])
+def test_a_signal_low_for_another_reason_is_left_alone_and_taken_for_what_it_is(probe, far):
+    """(As it comes, one probe either way and no further; with probe, twice and four times as far, as before.)"""
+    rig, locked, p, alarm = shg_bench(2, into=0.0, probe=probe)
     locked.shg_h *= 0.95  # (its TA weaker, its SHG cavity's alignment: 5 % less, whatever the current)
     xs = []
     for _ in range(20):
@@ -283,7 +285,7 @@ def test_a_signal_low_for_another_reason_is_left_alone_and_taken_for_what_it_is(
     r, rec = keeping(rig, p, alarm)
     assert r.state == "done" and not rec.kept["mended"] and rec.kept["why"] == "the current makes no difference"
     w = only_the_current(rig)
-    far = Recenter.KEEP_PROBES[-1] * Recenter.KEEP_PROBE
+    far *= Recenter.KEEP_PROBE
     assert rig.I == pytest.approx(I0) and max(abs(x - I0) for x in w) == pytest.approx(far)  # (tried, and back)
     assert "not its mode's doing" in r.result.summary and locked.locked()
 

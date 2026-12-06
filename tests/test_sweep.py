@@ -214,7 +214,7 @@ def test_a_ramped_margins_check_that_finds_a_hop_says_how_far_it_held_at_least()
     las = laser()
     las.nudge(las.misalignment(0, V0, I0) - (las.limits()[1] - 0.3 * abs(las.ki - las.ksi)))
     rig = Rig(las, las.freq(V0, I0), noise=0.5, dt=0.1)
-    p = HopParams(enabled=True, i_nom=I0, smooth=True)
+    p = HopParams(enabled=True, i_nom=I0, smooth=True, probe=True)  # (its margins checked by stepping: with probe)
 
     def steps(rec):
         yield from rec.read()
