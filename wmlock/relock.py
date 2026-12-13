@@ -1270,46 +1270,51 @@ def setup_report(client, laser: int, hop, lp, model=None) -> list:
 
     add("head", "Finding a mode on target")
     how = hop.how(model=model is not None)
-    if how == "catch" and not hop.probe:
-        add("info", f"catch, as by hand, gently: back onto the right mode (the one it was on target on before it "
-                    f"hopped) by the current: up to the top of its window, then down {hop.step:g} mA at a time until "
-                    f"the laser is on it and its SHG sweep looks single-mode (or its peak is within "
-                    f"{100 * (1 - hop.catch_min):.0f} % of the optimum's), and {mh.Recenter.GO_IN} steps further in. "
-                    f"Not caught in {hop.catch_tries} goes, the same from where it was last on target as it should be "
-                    f"(within the last 15 min; else from the optimum's piezo voltage) + and - {hop.pc_try:g} V; then "
-                    f"the piezo onto the target in moves of {mh.Recenter.WALK_FAR * hop.walk_step:g} V at most, "
-                    f"smaller towards the end. On its right mode, single-mode and on target it is left as it is: its "
-                    f"current is not parked at the top end of its mode, nor trimmed for a peak one sweep reads low "
-                    f"(More settings: Look for the edges of its mode). Not to be had at all: the mode it is on walked "
-                    f"onto the target instead (walk)")
-    elif how == "catch":
-        add("info", f"catch, as by hand: back onto the right mode (the one it was on target on before it hopped) by "
-                    f"the current: up to the top of its window, then down {hop.step:g} mA at a time until the laser is "
-                    f"on it and its SHG peak (the tallest resonance in the SHG sweep, between samples) is within "
-                    f"{100 * (1 - hop.catch_min):.0f} % of the optimum's; on into the mode's best and back up to the "
-                    f"top end of it. Not caught in {hop.catch_tries} goes, the same from where it was last on target "
-                    f"as it should be (within the last 15 min; else from the optimum's piezo voltage) + and - "
-                    f"{hop.pc_try:g} V; then the piezo onto the target in {hop.walk_step:g} V steps, the "
-                    f"current parked high in the mode every 4. A laser on the right mode and as good as that has its "
-                    f"current parked at the top end of where the mode is at its best all the same (up {hop.step:g} mA "
-                    f"at a time while its SHG peak stays at its best, then two back, no lower than it was: the "
-                    f"feedforward takes it down as the piezo drifts up, relock after relock), then the piezo onto the "
-                    f"target, and relocked. Not to be had at all: the mode it is on walked onto the target instead "
-                    f"(walk)")
+    if how == "catch":
+        if not hop.probe:
+            add("info",
+                f"catch, as by hand, gently: back onto the right mode (the one it was on target on before it "
+                f"hopped) by the current: up to the top of its window, then down {hop.step:g} mA at a time until "
+                f"the laser is on it and its SHG sweep looks single-mode (or its peak is within "
+                f"{100 * (1 - hop.catch_min):.0f} % of the optimum's), and {mh.Recenter.GO_IN} steps further in. "
+                f"Not caught in {hop.catch_tries} goes, the same from where it was last on target as it should be "
+                f"(within the last 15 min; else from the optimum's piezo voltage) + and - {hop.pc_try:g} V; then "
+                f"the piezo onto the target in moves of {mh.Recenter.WALK_FAR * hop.walk_step:g} V at most, "
+                f"smaller towards the end. On its right mode, single-mode and on target it is left as it is: its "
+                f"current is not parked at the top end of its mode, nor trimmed for a peak one sweep reads low "
+                f"(More settings: Look for the edges of its mode). Not to be had at all: the mode it is on walked "
+                f"onto the target instead (walk)")
+        else:
+            add("info",
+                f"catch, as by hand: back onto the right mode (the one it was on target on before it hopped) by "
+                f"the current: up to the top of its window, then down {hop.step:g} mA at a time until the laser is "
+                f"on it and its SHG peak (the tallest resonance in the SHG sweep, between samples) is within "
+                f"{100 * (1 - hop.catch_min):.0f} % of the optimum's; on into the mode's best and back up to the "
+                f"top end of it. Not caught in {hop.catch_tries} goes, the same from where it was last on target "
+                f"as it should be (within the last 15 min; else from the optimum's piezo voltage) + and - "
+                f"{hop.pc_try:g} V; then the piezo onto the target in {hop.walk_step:g} V steps, the "
+                f"current parked high in the mode every 4. A laser on the right mode and as good as that has its "
+                f"current parked at the top end of where the mode is at its best all the same (up {hop.step:g} mA "
+                f"at a time while its SHG peak stays at its best, then two back, no lower than it was: the "
+                f"feedforward takes it down as the piezo drifts up, relock after relock), then the piezo onto the "
+                f"target, and relocked. Not to be had at all: the mode it is on walked onto the target instead "
+                f"(walk)")
         if hop.shg and hop.reset_up > 0:
             slow = min(max(hop.reset_slow, 0.0), hop.reset_up)
-            add("info", f"after a hop, first a reset, as by hand: the piezo to where it was last on target as it "
-                        f"should be (within the last 15 min; else to the optimum's voltage: its cavity drifts, the "
-                        f"piezo making up for it, so that the optimum's own goes stale) and the current to the "
-                        f"optimum's, then the current up {hop.reset_up:g} mA, down 1 mA at a time to "
+            add("info", f"after a hop, first a reset, as by hand: the piezo and the current to where it was last on "
+                        f"target as it should be (within the last 15 min; else to the optimum's: its cavity drifts, "
+                        f"the piezo making up for it and the current going along, so that the optimum's own go "
+                        f"stale), then the current up {hop.reset_up:g} mA, down 1 mA at a time to "
                         f"{slow:g} mA above it, and on down {hop.step:g} mA at a time to it, a reading each: coming "
-                        f"from that far above it lands on its right mode there, as a rule. On it (its SHG peak within "
-                        f"{100 * (1 - hop.catch_min):.0f} % of the optimum's), the piezo onto the target and relocked; "
-                        f"not, again ({hop.reset_tries} times in all), then the goes up and down")
+                        f"from that far above it lands on its right mode there, as a rule. On it ("
+                        + ("its SHG sweep single-mode, or " if not hop.probe else "")
+                        + f"its SHG peak within {100 * (1 - hop.catch_min):.0f} % of the optimum's), the piezo onto "
+                        f"the target and relocked; not, again ({hop.reset_tries} times in all), then the goes up and "
+                        f"down")
             if hop.reset_up > max(hop.jump_max, hop.i_window):
                 add("warn", f"the reset's {hop.reset_up:g} mA up goes beyond what the current may go above nominal "
                             f"({max(hop.jump_max, hop.i_window):g} mA, the most a panic may jump to): it stops there")
-        if not hop.shg:
+        if not hop.shg and hop.probe:  # (gently: a few steps further in, its other edge not looked for)
             add("info", f"with nothing but the wavemeter (no SHG stage): caught where it is on the right mode coming "
                         f"down, it is at the mode's edge; so the current goes on down until it hops off and back up "
                         f"until it is on it again, {hop.step:g} mA at a time, and it is parked in the middle of where "

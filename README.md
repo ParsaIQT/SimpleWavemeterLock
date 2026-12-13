@@ -805,6 +805,54 @@ no recovery at all; a hundred trims of its current and 53 parkings at the top en
 
 Ticked, all is as it was before (the older tests run so).
 
+### A place that did not hold is not gone back to
+
+Left as it is once it is back, a laser's place is tested by one thing only: how long it stays there.
+On 13 December the 493 nm laser hopped 175 GHz ten times in four minutes. Each recovery took 12 s and
+put it back exactly where it had been (66.57 mA, 54.47 V: *back where it was on target*), on its right
+mode and on target; ten seconds later it hopped from there again, the same way, until its ten
+recoveries of the hour were used up. The same thing tried ten times.
+
+Now each recovery keeps where it left the laser (its current and its piezo voltage) and when. If it
+hops from there again **within ten minutes**, that place did not hold, and the next recovery does not
+leave it there:
+
+1. It brings the laser back as before (whatever its method), on its right mode and on target.
+2. If that is within half a step of a place that did not hold, it moves the **current along the
+   mode, a step at a time, the piezo back onto the target after each**: the wavelength as it was,
+   the current and the piezo another pair. (The step is *Trim and map in steps of* under *More
+   settings*: 0.1 mA as it comes; less for a laser whose mode is narrow.)
+3. It is left there, and how long it stays is the next recovery's to go by.
+
+Where to, each time:
+
+* **The first move** is what found a place that held the last time this happened (kept with the
+  laser's settings, shown under *Learned*); with nothing kept yet, one step: the way its model reads
+  the hop if it has one (the hop a rising current makes: down), else back the way the current came
+  (come to going up, the chip goes on warming to it for a while, as if the current were still rising),
+  else down.
+* **After that, by its stays.** The place it stayed longest is the best so far. A side of it not
+  tried yet: a step beyond. Both sides tried: half way to the neighbour that stayed longer. So it goes
+  on the way its stays get longer, turns round where they get shorter, and halves its step between two
+  places that did not hold. Never the same place twice (nothing within half a step of one tried), never
+  more than four steps from the first, never outside the current window.
+* **If it hops on the way** (or goes multimode, by its SHG sweep), that is kept as no place to be
+  either; it is found again and moved another way, twice in one recovery at most, then left where its
+  method puts it.
+
+Once it has stayed **ten minutes**, that place held: what did not hold is forgotten (a hop after that
+is a drift, another matter), and how far it was moved from the first place is kept for the next time.
+
+The row says what was done: *…; it had hopped again from there after 10 s, so moved along its mode:
+66.57 → 66.47 mA, 54.47 → 54.31 V, on target*. The record has it as `shift`.
+
+What counts as a stay: from a recovery that ended on target to the next hop its guard sees (also one
+it does not recover from, its recoveries of the hour used up: the place did not hold all the same).
+*Recenter now* by hand, a laser that stopped lasing, an upkeep and a keeping say nothing about a
+place. A new setpoint forgets them all. Nothing is kept across a restart but the first move.
+
+It does not look for where the mode ends, and nothing is moved for a laser that stays where it is put.
+
 ### What happens after a hop
 
 The row turns amber and shows each step; at 10 readings a second of that channel it takes
@@ -2755,6 +2803,12 @@ and a lock that follows slowly, its current set by hand on the way not written o
 what it is told not taken for a hand); lasers drifting towards their hops for hours, kept and left alone; and
 through the engine: an SHG laser its DLC pro locks, a laser this program locks (a hop in the middle of a keeping
 recovered, not followed by its lock), a slave its PLL holds, a laser unlocked meanwhile, a hand at its current
-meanwhile, its current following its piezo again afterwards, one left on another peak relocked at once. The trials themselves (`tests/test_trials.py`): the
+meanwhile, its current following its piezo again afterwards, one left on another peak relocked at once. A place that did not hold (`tests/test_stays.py`): what is kept of a stay and when it
+is forgotten, a place as its current less what its piezo moves it by, where next (the first move, on while its
+stays get longer, back where they get shorter, half way between, no further than a few steps, its window); the
+same hop recovered four times, left at four places a step apart, each on target with its piezo moved to match;
+one that hops on the way found again and that way not gone again; the lab's 493 nm laser as its map's model has
+it, not put back where it was; and through the engine: its stays timed, the next recovery leaving it elsewhere,
+*Recenter now* not counted, a hop it does not recover from counted, the first move kept with its settings. The trials themselves (`tests/test_trials.py`): the
 lasers the same for the same seed, the rig's time, an ECDL's power along its modes, a model's laser on two modes
 before it hops and its hysteresis by the edge it is at, the command line.

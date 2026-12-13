@@ -145,3 +145,21 @@ at its word, an SHG lock with three quarters of the optimum's signal is handed b
 the current it ran at, and a keeping's probes are as small as its laser has taught it. Keep to that in
 anything new: the person at the laser judges a recovery by how little it disturbs a laser that is already
 back.
+
+## Since then, on main: a place that did not hold is not gone back to
+
+13 December, the 493 nm laser: ten hops of 175 GHz in four minutes, each recovered in 12 s to exactly where
+it had been (66.57 mA, 54.47 V, *back where it was on target*), each hopping from there again ten seconds
+later. Its policy had no manoeuvre with a chance from there (ten times: nothing was added to its memory
+either), its model's short way stopped astray each time, and back where it was it went.
+
+Now (`modehop.Stays`, `Recenter.shift_off`; README, *A place that did not hold is not gone back to*): each
+recovery keeps where it left the laser and when; hopped from again within ten minutes, that place did not
+hold, and the next recovery, finding it there, moves its current along its mode a step at a time, its piezo
+back onto the target after each, to a place chosen by which of its stays were longer. It runs after every
+method, the policy's included, so whatever puts the laser back, it is not left where it just hopped from.
+
+For a policy this is the signal that was missing: **how long it stayed** where a manoeuvre left it. A
+manoeuvre that ends on its right mode and hops ten seconds later did not succeed, and `learned.Memory` should
+count it so (today it counts the reading right after). `Stays.gone` has the places and their times;
+`HopParams.lean` the move that found one that held.

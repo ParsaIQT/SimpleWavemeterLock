@@ -251,6 +251,9 @@ class HopParams:
     keep_probe: float = 0.0   # mA: how far a keeping moves its current to see which way its signal comes back up
     #                           (0: KEEP_PROBE): less where its mode was found narrow, halved each time one lost its
     #                           signal doing so
+    lean: float = 0.0         # mA: left where it hopped from again within minutes (Stays), its current moved this
+    #                           far along its mode, its piezo keeping it on target, found a place that held: what is
+    #                           tried first the next time one does not (0: nothing yet, a step: Recenter.shift_off)
     ff_set: float = 0.0       # mA/V: the feedforward factor at which its recoveries saw what the feedforward does
     #                           (0: never)...
     ff_act: float = 0.0       # ...and what it does: mA/V the measured current moves as the scan offset moves the
@@ -264,7 +267,7 @@ class HopParams:
 
     LEARNED = ("kv", "spacing", "peak_y", "lp_kind", "lp_code", "shg_area", "shg_side", "shg_n", "falc_sign",
                "falc_gain", "seed_ok", "trans_locked", "trans_zero", "shg_lock", "shg_ratio", "ff_set", "ff_act",
-               "keep_probe")
+               "keep_probe", "lean")
     OPTIMUM = ("opt_i", "opt_v", "opt_shg", "opt_t")
 
     @classmethod
@@ -827,7 +830,7 @@ class Recenter(CavitySteps):
                  v_lo: float, v_hi: float, kv: float = 0.0, cavity: bool = False, quick: bool = True,
                  shg: bool | None = None, act_offset: float = 0.0, i_top: float | None = None,
                  i_clip: float = math.inf, ref=None, upkeep: bool = False, model=None, target: float = math.nan,
-                 keep: dict | None = None, policy=None, memory=None):
+                 keep: dict | None = None, policy=None, memory=None, stays=None):
         """Currents are set currents (what is written); act_offset is the measured current minus
         the set current (with the piezo at `offset`), for showing them as measured, and for the
         nominal current, which is.
@@ -846,7 +849,9 @@ class Recenter(CavitySteps):
         the method 'model'), target: THz (what the readings are from). keep: not a recovery either: locked, a second
         mode beginning (its signal dipping: what keep.ModeWatch.alarm said), its current trimmed to where the signal
         is back up (keep), the locks left as they are. policy: learned for its model (learned.Policy: the method
-        'learned'), memory: what its recoveries by that found on the laser itself (learned.Memory)."""
+        'learned'), memory: what its recoveries by that found on the laser itself (learned.Memory). stays: where its
+        recoveries left it of late and how long it stayed there (Stays): where it did not hold, it is not left again
+        (shift_off)."""
         self.p = p
         self.quick = quick
         self.I0, self.V0 = current, offset  # where the laser was when this began (where it lases, after a panic)
@@ -891,6 +896,11 @@ class Recenter(CavitySteps):
         self.record = {"notes": [], "maps": [], "sweeps": []}
         self.model, self.target = model, target
         self.policy, self.memory = policy, memory
+        self.stays = stays
+        self.shifts = 0                     # times its place was moved in this recovery (shift_off)...
+        self.shifted = None                 # ...and the move that left it where it is: {from, to: mA measured,
+        #                                     v_from, v_to, held: s it had stayed where it was moved from, lean: mA
+        #                                     from the first place that did not hold}
         self.flown = None                   # by its policy: {turn, way, depth, at: mA measured, tries} of the
         #                                     manoeuvre that brought it back (by_learning)
         self.method = p.how(shg, model is not None and math.isfinite(target), policy is not None)
@@ -1483,12 +1493,17 @@ class Recenter(CavitySteps):
         while True:
             try:
                 yield from self.come_inside()
-                try:
-                    yield from {"walk": self.walk, "catch": self.catch_mode, "model": self.by_model,
-                                "learned": self.by_learning}.get(self.method, self.find)()
-                except NoHold:  # (where it was on target nearer a hop than wanted: the best of those, else this)
-                    if not (yield from self.settle_best()):
-                        raise
+                while True:
+                    try:
+                        yield from {"walk": self.walk, "catch": self.catch_mode, "model": self.by_model,
+                                    "learned": self.by_learning}.get(self.method, self.find)()
+                    except NoHold:  # (where it was on target nearer a hop than wanted: the best of those, else this)
+                        if not (yield from self.settle_best()):
+                            raise
+                    if (yield from self.shift_off()):  # (not left where it did not hold the last time)
+                        break
+                    self.flown = self.short_at = self.settled = None  # (it hopped on the way: found again, and what
+                    self.back_at = ""                                 # that takes is what is said of it)
                 if not self.cavity and not self.shg:
                     return (yield from self.finish())
                 if (yield from self.hand_back()):
@@ -2185,6 +2200,94 @@ class Recenter(CavitySteps):
         self.kv_known = self.kv_measured = True
         self.spacing = pl.m.ext.spacing * 1e3
         self.threshold = max(HOP_MIN, 0.4 * self.spacing)
+
+    # ------------------------------------------- not where it did not hold
+    SHIFT_TRIES = 2      # times in one recovery its place is moved (hopped on the way: found again, another way)
+
+    def place(self, i: float | None = None, v: float | None = None) -> float:
+        """Where on its mode it sits (mA; where it is now, by default): its set current, less what this program moves
+        it by as its piezo moves (ff_soft: the part of its feedforward the DLC pro does not do itself). The piezo
+        onto the target (tune), or its lock following a drift, leaves it where it was; the current alone moves it."""
+        return (self.I if i is None else i) - self.ff_soft * (self.V if v is None else v)
+
+    def shift_way(self) -> int:
+        """Which way to move it first off a place that did not hold, nothing else to go by (-1: its current down).
+        Its model's word on the hop, if it had one (the hop its current going up makes: down, and the other way
+        round); else back the way its current came to it (come to going up, its chip goes on warming to it for a
+        while, as if it were still going up); else down (caught coming down from the top of its mode: further
+        in)."""
+        hop = (self.record.get("model") or {}).get("hop")
+        if hop:
+            return -1 if hop.get("up") else 1
+        if self.flown is not None:
+            return -1 if self.flown["way"] > 0 else 1
+        if self.back_at:
+            return -1 if self.back_at == "up" else 1
+        if self.settled is not None:
+            return -1 if self.settled["up"] else 1
+        return -1
+
+    def shift_off(self):
+        """Back on its right mode and on target, it is left as it is; so whether a place holds, only its staying there
+        tells, and that is kept from one recovery to the next (Stays). Here within half a step of where it hopped
+        from again within minutes of being left: not left there once more, to hop the same way. Its current is moved
+        along its mode, a step (HopParams.step) at a time, its piezo back onto the target after each (its wavelength
+        as it was, its current and piezo another pair), to the place its stays so far point to (Stays.next: on the
+        way they get longer; the first time, as last time one was found that held, HopParams.lean, else a step the
+        way shift_way says). Single-mode there if that can be told, it is left there; how long it stays is the next
+        recovery's to go by. True: done (moved, or nothing to move it for). False: it hopped on the way (kept as no
+        place to be either), and is to be found again (run: the method once more, then another way, SHIFT_TRIES in
+        all)."""
+        st = self.stays
+        if st is None or not st.gone or self.shifts >= self.SHIFT_TRIES:
+            return True
+        step, soft = max(self.p.step, 1e-3), self.ff_soft
+        here = self.place()
+        lo, hi, _ = self.window()
+        to = st.next(here, soft, step, self.shift_way(), lo - soft * self.V, hi - soft * self.V, self.p.lean)
+        if to is None:
+            return True
+        d, a0, v0 = to - here, self.mA(self.I), self.V
+        was = st.stayed(here, soft, step)
+        why = ("it hopped on the way here before" if not was else
+               f"left here, it hopped again after {was:.0f} s" if was < 120 else
+               f"left here, it hopped again after {was / 60:.0f} min")
+        tuning = (self.kv, self.kv_known, self.kv_measured, self._kv_try, self.kv_tuned, self.kv_model)
+        e = yield from self.steady()
+        if not math.isfinite(e) or abs(e) > self.p.off_target():
+            return True  # (not on target here, whatever its method said: nothing to keep it on as it moves)
+        yield from self.ask(f"On target at {a0:.2f} mA, {v0:.2f} V, but {why}: the current {d:+.3f} mA along its "
+                            f"mode, the piezo keeping it on target")
+        self.stage = f"moving off where it did not hold: the current {d:+.3f} mA, the piezo with it"
+        self.shifts += 1
+        n = max(1, math.ceil(abs(d) / step - 1e-9))
+        for k in range(1, n + 1):
+            lo, hi, _ = self.window()
+            i = min(max(here + d * k / n + soft * self.V, lo), hi)
+            di = i - self.I
+            e1 = yield from self.move(current=i)
+            out = "hop" if self.jumped(e, e1, di) and (yield from self.hopped(e, di)) else (yield from self.tune())
+            if out != "ok":
+                st.edge(self.I, self.V)
+                # (what its piezo's steps seemed to tune it by as it hopped, or ran on two modes: not gone by)
+                self.kv, self.kv_known, self.kv_measured, self._kv_try, self.kv_tuned, self.kv_model = tuning
+                self.note(f"{why}: moved along its mode, at {self.mA(self.I):.2f} mA, {self.V:.2f} V "
+                          f"({self.place() - here:+.3f} mA on the way) "
+                          + ("it hopped" if out == "hop" else f"the piezo did not bring it onto the target ({out})")
+                          + ": no place to be either; found again")
+                return False
+            e = self.e
+        if not (yield from self.mode_ok()):
+            st.edge(self.I, self.V)
+            self.note(f"{why}: moved {d:+.3f} mA along its mode, it is not single-mode there: found again")
+            return False
+        self.shifted = {"from": round(a0, 4), "to": round(self.mA(self.I), 4), "v_from": round(v0, 4),
+                        "v_to": round(self.V, 4), "held": None if was is None else round(was, 3),
+                        "lean": round(to - st.first(soft), 4)}
+        self.record["shift"] = dict(self.shifted)
+        self.note(f"{why}: not left there again. The current {a0:.2f} → {self.mA(self.I):.2f} mA, the piezo "
+                  f"{v0:.2f} → {self.V:.2f} V, on target (its wavelength as it was, {d:+.3f} mA along its mode)")
+        return True
 
     def keep_spot(self, v: float, up: bool, i: float, e: float, how: str):
         """It was on its right mode there (come to as `how` says: the piezo at v, the current come round by the far end
@@ -4693,6 +4796,12 @@ class Recenter(CavitySteps):
                        f" ({self.maps} map{'s' if self.maps != 1 else ''}, {self.readings} readings)")
         else:
             summary = f"the laser itself was fine; piezo {self.V0:.2f} → {self.V:.2f} V"
+        if self.shifted is not None:
+            sh = self.shifted
+            summary += ("; " + ("it had hopped again from there" if not sh["held"] else
+                                f"it had hopped again from there after {sh['held']:.0f} s")
+                        + f", so moved along its mode: {sh['from']:.2f} → {sh['to']:.2f} mA, {sh['v_from']:.2f} → "
+                        f"{sh['v_to']:.2f} V, on target")
         if self.fell_back:
             summary = ("the right mode not caught, " + ("mapped instead: " if self.method == "map" else
                                                          "walked the mode it was on instead: ") + summary)
@@ -5440,3 +5549,130 @@ class Guard:
             return False
         self.recent.append(now)
         return True
+
+
+class Stays:
+    """Where a laser's recoveries left it of late, and how long it stayed on its mode there.
+
+    Back on its right mode and on target, a laser is left as it is (gently): its current is not stepped to see how
+    far its hops are. So what tells whether a place holds is how long it stays there, and that is kept here: a place
+    it hopped from again within HELD_S of being left there did not hold, and the next recovery does not leave it
+    there again (Recenter.shift_off: its current moved along its mode, its piezo keeping it on target, to the place
+    next() says). The one it does stay at for HELD_S held: what was kept of where it does not hold is forgotten (a
+    hop after that is another matter: a drift, not a place that never held).
+
+    A place is where on its mode it sits: its set current, less what its piezo moves it by on the way (soft mA/V: the
+    part of its feedforward this program does, the DLC pro not: Recenter.ff_soft), so that its piezo following a
+    drift, its current along with it, leaves it where it was. Kept as (set current, piezo voltage): what the piezo's
+    part is, the recovery that asks knows."""
+
+    HELD_S = 600.0   # s on target after a recovery: it held there
+    NEAR = 0.5       # of a step: nearer than this, two places are one (a place tried is not tried again)
+    FAR = 4.0        # steps: no further than this from the first place that did not hold
+    MOST = 12        # places kept, the latest
+
+    def __init__(self):
+        self.gone = []    # [set mA, V, s it stayed] where it did not hold, the oldest first (0 s: it hopped on the
+        #                   way there, moved along its mode)
+        self.at = None    # (set mA, V, monotonic s) where its last recovery left it, and when (None: no telling)
+        self.lean = None  # mA: that place, from the first that did not hold, if it was moved there (learned, once
+        #                   it has held: HopParams.lean)
+
+    def settled(self, now: float, i: float, v: float, lean: float | None = None):
+        """A recovery left it at (i set mA, v V), on target."""
+        self.at, self.lean = (i, v, now), lean
+
+    def away(self):
+        """Where it is now is not where a recovery left it (one that failed, a hand at it): no stay to time."""
+        self.at = self.lean = None
+
+    def left(self, now: float, where=None):
+        """It hopped (a recovery begins): how long it had stayed where its last recovery left it (s; None: no
+        telling). Less than HELD_S: kept as a place that did not hold, as (set mA, V) `where` if that is given
+        (where it was when it hopped: its lock may have moved it since), else where it was left."""
+        if self.at is None:
+            return None
+        i, v, t = self.at
+        self.at, self.lean = None, None
+        held = now - t
+        if held >= self.HELD_S:
+            self.gone.clear()
+            return held
+        i, v = where if where is not None else (i, v)
+        self.gone = (self.gone + [[i, v, max(held, 1e-3)]])[-self.MOST:]  # (0: where it hopped on the way, edge)
+        return held
+
+    def edge(self, i: float, v: float):
+        """Moved along its mode, it hopped at (i set mA, v V): no place to be either."""
+        self.gone = (self.gone + [[i, v, 0.0]])[-self.MOST:]
+
+    def held(self, now: float):
+        """Asked while it runs as it should: once it has stayed HELD_S where it was left, that place held: what was
+        kept of where it does not is forgotten, and how far it was moved to get there returned (mA, once; None: not
+        yet, not moved, or said already)."""
+        if self.at is None or now - self.at[2] < self.HELD_S or not (self.gone or self.lean is not None):
+            return None
+        lean, self.lean = self.lean, None
+        self.gone.clear()
+        return lean
+
+    def places(self, soft: float, step: float) -> list:
+        """[(place mA, s it stayed)]: where it did not hold, those nearer each other than half of NEAR taken as one
+        (the shortest of its stays: a place is as good as its worst), in the order it was last at them."""
+        out = []
+        for i, v, held in self.gone:
+            u = i - soft * v
+            for k, (x, h) in enumerate(out):
+                if abs(u - x) < 0.5 * self.NEAR * step:
+                    u, held = x, min(h, held)
+                    del out[k]
+                    break
+            out.append((u, held))
+        return out
+
+    def stayed(self, here: float, soft: float, step: float):
+        """s it stayed at the place it did not hold nearest `here` (None: none within NEAR)."""
+        near = [(abs(u - here), h) for u, h in self.places(soft, step) if abs(u - here) < self.NEAR * step]
+        return min(near)[1] if near else None
+
+    def first(self, soft: float) -> float:
+        """The place it first did not hold (the one its moves since are counted from)."""
+        return self.gone[0][0] - soft * self.gone[0][1]
+
+    def next(self, here: float, soft: float, step: float, way: int, lo: float, hi: float, first: float = 0.0):
+        """The place to move it to from `here` (where a recovery has it on target now), or None: left where it is
+        (nowhere it did not hold is within NEAR of here: somewhere new as it is; or nothing left to try).
+
+        Where it stayed longest is the best yet, and the next is looked for from there: a side of it where nothing
+        was tried, a step (HopParams.step) beyond; both sides tried, half way to the nearer place on the side where
+        that one stayed longer. So it goes on the way its stays get longer, turns round where they get shorter, and
+        halves its step between two places that did not hold with a better one between them. With one place only,
+        there is nothing to compare: `first` if it has one (the move that found a place that held the last time:
+        HopParams.lean), else a step the way `way` (-1 down, +1 up: Recenter.shift_way), and the other way if that
+        does not fit. Within lo … hi (its window), FAR steps of the first place at most, and never within NEAR of a
+        place it did not hold. Nothing fits: back to the best of them, if it is not there."""
+        pl = self.places(soft, step)
+        if not pl or all(abs(here - u) >= self.NEAR * step for u, _ in pl):
+            return None
+        u0 = self.first(soft)
+        bu, bh = max(reversed(pl), key=lambda g: g[1])  # (of equals, the latest)
+        if len(pl) == 1:
+            d = first if abs(first) >= self.NEAR * step else way * step
+            d = math.copysign(min(abs(d), self.FAR * step), d)
+            cands = [bu + d, bu - math.copysign(step, d)]
+        else:
+            sides = []
+            for side in (-1, 1):
+                others = [(u, h) for u, h in pl if (u - bu) * side > 0]
+                if not others:
+                    sides.append((math.inf, side == way, bu + side * step))
+                    continue
+                nu, nh = min(others, key=lambda g: abs(g[0] - bu))
+                sides.append((nh, side == way, 0.5 * (bu + nu)))
+            cands = [u for _, _, u in sorted(sides, key=lambda s: (-s[0], not s[1]))]
+        for u in cands:
+            u = min(max(u, lo), hi)
+            if (abs(u - u0) <= self.FAR * step + 1e-9
+                    and all(abs(u - x) >= self.NEAR * step - 1e-9 for x, _ in pl)):
+                return u
+        return bu if abs(here - bu) >= self.NEAR * step and lo <= bu <= hi else None

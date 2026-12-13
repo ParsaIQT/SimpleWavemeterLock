@@ -1861,6 +1861,9 @@ class HopDialog(QtWidgets.QDialog):
             out.append(f"SHG peak in a sweep {p.shg_ratio:.2f} of the signal locked")
         if p.keep_probe:
             out.append(f"a keeping moves its current {p.keep_probe:g} mA at most to see which way")
+        if p.lean:
+            out.append(f"left where it hopped again within minutes, {p.lean:+.2f} mA along its mode found a place "
+                       f"that held (tried first the next time)")
         return ", ".join(out)
 
     def _show_optimum(self):

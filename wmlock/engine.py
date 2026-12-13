@@ -105,7 +105,7 @@ from .dropouts import log as drop_log
 from .keep import ModeWatch
 from .lasermap import FOLDER, LOOK, MODEL_MIN, MapFile, MapPlan, Mapper, MapRunner, file_name, fmt_time
 from .lock import Lock, LockParams
-from .modehop import HOP_MIN, SEED_FLOOR, Guard, HopParams, Recenter, Runner, ff_does, perform
+from .modehop import HOP_MIN, SEED_FLOOR, Guard, HopParams, Recenter, Runner, Stays, ff_does, perform
 from .observe import Observation
 from .relock import TRANS, says_locked, setup_report, transmission_input, transmission_signal, usable_zero, volts
 from .reference import Reference, RefParams
@@ -422,6 +422,8 @@ class Channel:
         self.hold_since = None  # monotonic: since when its lock should hold (on, no recovery)
         # where it was on target as it should be (the catch: its right mode is there)
         self.fine_at = None    # (monotonic, scan offset, set current) when last polled so
+        self.stays = Stays()   # where its recoveries left it of late, and how long it stayed there (where it did
+        #                        not hold, it is not left again: Recenter.shift_off)
         # an SLS unit locks it (sls.py)
         self.sls = SlsParams.from_dict(cfg.get("sls"))
         self.sls_view = None   # sls.View: its unit's last poll
@@ -1760,6 +1762,7 @@ class Engine:
             ch.set_setpoint(nm)
             ch.guard.reset()  # not a hop: the guard waits for the laser to settle there
             ch.guard.track = 0.0
+            ch.stays = Stays()   # (where it did not hold was for its target as it was)
             ch.watch.reset(0.0)  # (elsewhere, its fringes on the wavemeter are others: seen afresh there)
             self._tune(ch)  # (the lock tunes it there: its current follows its piezo, as its feedforward would)
             if ch.state == "recovering" and ch.keeping is not None and ch.runner is not None \
@@ -1907,6 +1910,7 @@ class Engine:
                         ch.offset = v
                     if ch.current_set is not None and self._running_fine(ch):
                         ch.fine_at = (time.monotonic(), v, ch.current_set)  # (a cavity lock moves the offset)
+                        self._stayed(ch, ch.fine_at[0])
 
         self._controller(key).watch(f"laser{laser}:{name}", on_offset)
 
@@ -1949,6 +1953,7 @@ class Engine:
                 c.unwatch(f"laser{ch.laser}:{name}")
         ch.piezo, ch.cc, ch.unit, ch.offset = piezo, cc, "V", None
         ch.current_set = ch.fine_at = None
+        ch.stays = Stays()
         self._watch_offset(ch)
         self._watch_hop(ch)
 
@@ -3808,6 +3813,8 @@ class Engine:
         watch said: _start_keep), its locks left on."""
         hop = ch.hop
         now = time.monotonic()
+        if keep is None and not ch.upkeeping:
+            self._left(ch, now, bool(why) and why != "recenter now" and not urgent)
         ch.keeping, ch.unlock_why, ch.hop_ask = keep, None, 0.0  # (a keeping only if this is one)
         if budget and not ch.guard.allow(now, hop.max_per_hour):
             ch.guard.reset()
@@ -3862,6 +3869,32 @@ class Engine:
                     self._recovery_failed(ch, f"cannot read the laser's settings: {exc}")
 
         c.submit(job, failed)
+
+    def _left(self, ch: Channel, now: float, hopped: bool):
+        """A recovery is about to begin. hopped (it is no longer where it should be, by itself: not asked for by
+        hand, not for a laser that stopped lasing): how long it had stayed where its last recovery left it is kept
+        (Stays.left: a few minutes at most, that place did not hold, and it is not left there again), with where it
+        was running when it went, if that was polled since (its lock moves its piezo, its current along). Not
+        hopped: nothing is said of where it is, and no stay is timed from there."""
+        st = ch.stays
+        if not hopped:
+            return
+        fine = ch.fine_at
+        where = (fine[2], fine[1]) if fine and st.at is not None and fine[0] >= st.at[2] else None
+        held = st.left(now, where)
+        if held is not None and held < st.HELD_S:
+            log.info("channel %d: it stayed %.0f s where its last recovery left it: not left there again", ch.n, held)
+
+    def _stayed(self, ch: Channel, now: float):
+        """Running as it should: once it has stayed where its last recovery left it for Stays.HELD_S, that place
+        held. If it was moved there off one that did not (Recenter.shift_off), how far is kept (HopParams.lean): what
+        is tried first the next time a place does not hold."""
+        lean = ch.stays.held(now)
+        if lean is not None and abs(lean) > 1e-6:
+            ch.hop.lean = round(lean, 4)
+            self.dirty = True
+            log.info("channel %d: it holds where it was moved to, %+.3f mA along its mode from where it did not: "
+                     "kept, for the next time", ch.n, lean)
 
     def _begin_when_read(self, ch: Channel, args, urgent: bool):
         """Begin the recovery (args: _begin_recovery's), or if its wavemeter channel was switched on for it, once
@@ -3918,7 +3951,8 @@ class Engine:
         policy = self._policy(ch) if hop.method == "learned" and model is not None else None
         rec = Recenter(hop, i0, v0, i_lo, i_hi, v_lo, v_hi, cavity=locked, quick=quick, shg=hop.shg, act_offset=off,
                        i_top=i_top, i_clip=clip, ref=ref, upkeep=ch.upkeeping, model=model, target=ch.f_set,
-                       keep=ch.keeping, policy=policy, memory=self._memory(ch) if policy is not None else None)
+                       keep=ch.keeping, policy=policy, memory=self._memory(ch) if policy is not None else None,
+                       stays=None if ch.upkeeping else ch.stays)
         io = _HopIO(self, ch, controller)
         runner = Runner(rec, io, time.monotonic(), timeout=rec.timeout, finished=lambda r: self._recovery_done(ch, r),
                         clock=time.monotonic)
@@ -4076,6 +4110,9 @@ class Engine:
                 ch.adapt_model(res.learned["model_adapt"])
             self.dirty = True
             ch.current_set, ch.offset = res.current, res.offset
+            if not upkeep:  # (where it is left, from now: how long it stays there is what tells whether it holds)
+                ch.stays.settled(time.monotonic(), res.current, res.offset,
+                                 rec.shifted["lean"] if rec.shifted else None)
             ch.message = ""
             ch.note, ch.note_t = f"{why}{res.summary}{self._recenter_target(ch, res.lock_e)}, {took}", time.monotonic()
             log.info("channel %d: %s", ch.n, ch.note)
@@ -4096,6 +4133,8 @@ class Engine:
             return
         ch.resume = False
         ch.current_set = r.i_written
+        if not upkeep:
+            ch.stays.away()  # (not where a recovery left it on target: no stay to time)
         if upkeep and r.error != "stopped":  # (an upkeep that went wrong: watched again, relocked if it must be)
             ch.note = (f"{'its mode not kept' if keeping is not None else 'upkeep'}: {r.error}"
                        + ("" if r.restored or "left where it is" in r.error
