@@ -1,6 +1,7 @@
 """SLS lock electronics (sls.py): the HTTP client against a simulated unit, what a poll says, the guard of a slave a
 PLL beat-locks (its steps, then the whole night failure in the simulation: the master's lock drops, the PLL's manual
 lock runs the slave away and stops it lasing, its TA switches itself off; guarded, none of that)."""
+import dataclasses
 import json
 import math
 import random
@@ -18,7 +19,7 @@ from wmlock.engine import Engine, Track, step_fit
 from wmlock.meters import Elsewhere, Meter, row_holds
 from wmlock.rpc import Api
 from wmlock.share import Share, clean
-from wmlock.sim import Demo, SimWavemeter
+from wmlock.sim import CommandError, Demo, SimWavemeter
 from wmlock.simsls import FakeSls
 from wmlock.sls import Guard, Look, SlsParams, View
 from wmlock.wavemeter import C_NM_THZ
@@ -537,6 +538,108 @@ def test_a_slave_that_stopped_lasing_is_recovered_before_its_ta_switches_off(lab
         assert ta_on(lab)
         assert wait_for(lambda: s.sls_guard.stage == "hold", 60), (s.sls_guard.stage, s.hop_stage, s.message)
         assert ta_on(lab) and lab.pll.locked
+    finally:
+        e.stop()
+
+
+def no_lock_option(dlc, laser=1):
+    """This DLC pro has no lock of its own (the option not there): what Sirius's says to its lock's parameters."""
+    def unavailable():
+        raise CommandError("-20 unavailable on your system")
+
+    dlc.params[f"laser{laser}:dl:lock:lock-enabled"] = unavailable
+
+
+def test_a_slave_said_to_be_locked_by_its_dlc_pro_is_recovered_all_the_same(lab, tmp_path):
+    """Sirius, 20 December (and 29 November): 'Locked by: its DLC pro, to a cavity' left set on a laser an SLS unit
+    locks, its DLC pro without a lock of its own. Knocked off its mode it stopped lasing; each recovery asked its DLC
+    pro's lock first, was told 'unavailable on your system' and ended there, nothing touched: three times, then it was
+    left dark. An SLS unit locking it, it is not taken as locked by its DLC pro: as its settings file has it, set
+    again in its dialog, or its unit chosen after; and it is recovered."""
+    no_lock_option(lab.sister)
+    e = make_engine(lab, tmp_path, hop_kw={"cavity": True})  # (as its settings file had it)
+    s = e.channels[lab.SLAVE]
+    try:
+        assert s.hop.cavity is False and not s.relock
+        e.set_hop_params(lab.SLAVE, dataclasses.replace(s.hop, cavity=True))
+        assert s.hop.cavity is False
+        unit = s.sls
+        e.set_sls(lab.SLAVE, SlsParams())  # (no unit: only now can its DLC pro be said to lock it...)
+        e.set_hop_params(lab.SLAVE, dataclasses.replace(s.hop, cavity=True))
+        assert s.hop.cavity is True
+        assert wait_for(lambda: s.no_lock, 3)  # (...and that it has no lock is said at once, not when it hops)
+        assert s.message == e.NO_LOCK.format("laser1:dl:lock:lock-enabled: Error: -20 unavailable on your system")
+        assert "has no lock of its own" in view.row(e, lab.SLAVE, time.monotonic())["info"]
+        e.set_sls(lab.SLAVE, unit)  # (the unit chosen after)
+        assert s.hop.cavity is False and s.no_lock == "" and s.message == ""
+        assert e.to_config()["channels"][str(lab.SLAVE)]["hop"].get("cavity", False) is False
+        assert wait_for(lambda: s.sls_view is not None and s.sls_view.holds, 5)
+        e.engage(lab.SLAVE)
+        assert wait_for(lambda: s.sls_guard is not None and s.sls_guard.stage == "hold", 3)
+        e.set_sls(lab.MASTER, SlsParams())  # (as in the test above: the beat alone tells)
+        lab.laser(lab.SLAVE).stop_lasing()
+        lab.pdh.drop(0.5)
+        assert wait_for(lambda: not lab.pll.manual, 2), "not released"
+        assert wait_for(lambda: s.runner is not None, 3), (s.sls_guard.stage, s.lasing, s.message)
+        assert wait_for(lambda: lab.laser(lab.SLAVE).ecdl.lasing, 4)
+        assert wait_for(lambda: s.sls_guard.stage == "hold", 60), (s.sls_guard.stage, s.hop_stage, s.message)
+        assert ta_on(lab) and lab.pll.locked and "cannot read" not in s.message
+    finally:
+        e.stop()
+
+
+def test_a_slave_that_stays_dark_has_its_channel_switched_off_between_its_tries(lab, tmp_path):
+    """Sirius, 20 December, the rest of it: the slave dead (here: it will not lase again at any current its recovery
+    may try), its wavemeter channel was left on, the wavemeter exposing it as long as it can, and the other laser's
+    lock (the 935's there, the master's readings here) crawled for hours. Its recovery failed, its channel is switched
+    off: the master is read at its rate again. Each try of its guard has it switched on, and off again after; the
+    laser able to lase again, the next try recovers it, its PLL holds it, and its channel is left on."""
+    e = make_engine(lab, tmp_path)
+    e.DARK_S, e.DARK_LOOKS, e.DARK_LOOK_S = 1.5, (120.0,), 0.5
+    m, s, src, n = e.channels[lab.MASTER], e.channels[lab.SLAVE], e.source, lab.SLAVE
+    for k in list(src.use):
+        if k not in (lab.MASTER, lab.SLAVE):
+            src.untick(k)
+    src.dark_exposure = 0.25  # (its longest exposure)
+
+    def rate(seconds=0.6):
+        k, last, end = 0, m.t, time.monotonic() + seconds
+        while time.monotonic() < end:
+            if m.t != last:
+                k, last = k + 1, m.t
+            time.sleep(0.001)
+        return k / seconds
+
+    try:
+        e.engage(lab.MASTER)
+        e.engage(lab.SLAVE)
+        assert wait_for(lambda: s.sls_guard is not None and s.sls_guard.stage == "hold", 3)
+        g = s.sls_guard
+        g.RETRY_S = 5.0
+        ecdl = lab.laser(n).ecdl
+        start, ecdl.i_start = ecdl.i_start, ecdl.i0 + 100.0
+        fast = rate()
+        lab.laser(n).stop_lasing()
+        assert wait_for(lambda: s.runner is not None, 3), (g.stage, s.message)
+        assert rate() < 8 < 30 < fast  # (its recovery needs its readings: its channel on, the master read slowly)
+        assert wait_for(lambda: g.stage == "failed", 40), (g.stage, s.hop_stage)
+        assert "its mode-hop recovery failed: not lasing even at" in g.why and g.gave_up == 1
+        assert wait_for(lambda: s.dark == "off" and s.off, 3), (s.dark, s.off)  # (at once: dark long enough by now)
+        assert src.switched == [(n, False)] and s.state == "on" and n in e.rows()
+        row = view.row(e, n, time.monotonic())
+        assert "recovery failed, not lasing even at" in row["info"] and row["info_c"] == "err", row["info"]
+        assert "NO LIGHT on the wavemeter: its channel switched off at" in row["info"] and row["bad"] == "no light"
+        assert rate() > 30 and m.state == "on"  # (the master read at its rate again)
+        assert wait_for(lambda: src.switched[-1] == (n, True), 8), src.switched  # (its next try: on for it)
+        assert wait_for(lambda: g.gave_up == 2 and src.switched[-1] == (n, False), 40), (g.stage, src.switched)
+        assert src.switched == [(n, False), (n, True), (n, False)]
+        ecdl.i_start = start  # (it can lase again: its TA switched on again by hand, say)
+        lab.sister.params["laser1:amp:cc:enabled"] = True
+        assert wait_for(lambda: g.stage == "hold" and s.state == "on", 60), (g.stage, s.hop_stage, s.message)
+        assert src.switched == [(n, False), (n, True), (n, False), (n, True)] and src.use[n]
+        assert s.dark == "" and not s.off and lab.pll.locked and ecdl.lasing
+        time.sleep(2.0)
+        assert src.use[n] and len(src.switched) == 4 and "NO LIGHT" not in view.row(e, n, time.monotonic())["info"]
     finally:
         e.stop()
 

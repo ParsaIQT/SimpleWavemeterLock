@@ -1700,7 +1700,8 @@ class SimSource(Source):
     unticked (use: switch() ticks and unticks it as this program would, untick() and tick() as someone at the
     WLM software would). A channel ticked again shows its old value until it is measured anew, as the WLM's
     does. A channel said in detail (detail) is measured as SimLaser.reading has it: its exposure on auto, and
-    as long as that takes."""
+    as long as that takes. dark_exposure (s; None: as any other): how long it exposes a channel without light, its
+    exposure on auto gone to its longest, every other channel read that much more seldom."""
 
     label = "simulation"
     model = "simulated WS7"
@@ -1722,6 +1723,7 @@ class SimSource(Source):
         self.wanted, self._model, self.demo = serial, model or type(self).model, demo
         self._selects = []   # another simulated wavemeter to read (select), on this thread
         self.stuck = False   # its WLM software stuck (stall): its readings frozen until it is restarted
+        self.dark_exposure = None
 
     def select(self, serial):
         """Read that simulated wavemeter (of the demo's) from now on, in a moment."""
@@ -1820,6 +1822,11 @@ class SimSource(Source):
                 self._push({laser.ch: value}, time.monotonic(), {laser.ch: extra})
                 continue
             f = laser.true_freq(now)
+            if f is None and self.dark_exposure:  # (nothing to see: its longest exposure, to see nothing)
+                if self._stop_ev.wait(self.dark_exposure):
+                    break
+                now = time.monotonic()
+                f = laser.true_freq(now)
             value = self._shown[laser.ch] = (-1.0 if f is None  # -1: no signal
                                              else self.wavemeter.read(f + laser.misread * 1e-6, now))
             self._push({laser.ch: value}, now)

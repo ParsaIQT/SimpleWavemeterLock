@@ -23,7 +23,7 @@ import types
 import zlib
 from pathlib import Path
 
-from . import dac, view
+from . import dac, trail, view
 from .dlcpro import lan_addresses
 from .engine import DAC_LOCK, Engine
 from .lasermap import (CLIP, FF, FF_ON, FOLDER, LOCK_ON, PC_MAX, PC_MIN, PD_NAMES, PD_UNITS, STEP_I, STEP_V, TA_ON,
@@ -150,6 +150,42 @@ def long_items(combo: QtWidgets.QComboBox, chars: int = 50):
     longest = max((fm.horizontalAdvance(combo.itemText(k)) for k in range(combo.count())), default=0)
     screen = QtGui.QGuiApplication.primaryScreen().availableGeometry()
     combo.view().setMinimumWidth(min(longest + 40, int(0.9 * screen.width())))
+
+
+def menu_of(parent: QtWidgets.QWidget, what: str) -> QtWidgets.QMenu:
+    """A context menu of `parent`'s, deleted once it has closed; what is chosen from it is noted (trail.py: `what`,
+    and the entry)."""
+    m = QtWidgets.QMenu(parent)
+    m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    m.setToolTipsVisible(True)
+    m.triggered.connect(lambda action: trail.note(f"{what}: chose ‘{action.text()}’"))
+    return m
+
+
+def modal(dialog: QtWidgets.QDialog) -> bool:
+    """A dialog shown until it is closed, the rest of the window waiting: True if it was OK'd. Opened and closed, it
+    is noted (trail.py). It is deleted once the window's own event loop runs again (what it holds is read before
+    that, by whoever asked), not kept hidden under its parent, its timers running, for as long as that lives."""
+    title = dialog.windowTitle()
+    trail.note(f"dialog opened: {title}")
+    ok = bool(dialog.exec())
+    trail.note(f"dialog {'OK' if ok else 'closed'}: {title}")
+    try:
+        dialog.deleteLater()
+    except RuntimeError:  # (gone already, with its parent)
+        pass
+    return ok
+
+
+def nested() -> bool:
+    """Something of the window's may be in use below the code that runs now: a dialog or a menu is open, or this is
+    not the window's own event loop (a dialog's, run from a menu's entry or a click). A widget deleted now could be
+    the one whose menu or dialog that is: Qt then goes on in a deleted object, and the program ends there."""
+    app = QtWidgets.QApplication
+    if app.activeModalWidget() is not None or app.activePopupWidget() is not None:
+        return True
+    level = getattr(QtCore.QThread.currentThread(), "loopLevel", None)
+    return level is not None and level() > 1
 
 
 class Text(QtWidgets.QLabel):
@@ -471,8 +507,7 @@ class ChannelRow(Row):
         e = self.engine
         ch = e.channels[self.n]
         ref = e.reference
-        m = QtWidgets.QMenu(self)
-        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        m = menu_of(self, f"channel {self.n}")
         self._menu = m
         if ref is not None and ref.channel == self.n:
             m.addAction("Reference settings…", lambda: self.win.reference_dialog(e))
@@ -514,6 +549,8 @@ class ChannelRow(Row):
         if ch.device:
             m.addAction("Unlink", lambda: e.unlink(self.n))
         m.addSeparator()
+        if ch.dark == "off":  # (its wavemeter channel switched off for want of light: Engine._dark)
+            m.addAction("No light: switch its wavemeter channel on for a look now", lambda: e.look_now(self.n))
         m.addAction("Setpoint = current reading", lambda: e.setpoint_to_current(self.n)).setEnabled(ch.freq > 0)
         m.addAction("Lock settings…", self.settings_dialog)
         m.addAction("SLS lock…" + (f" ({'PLL' if ch.sls.kind == 'pll' else 'Laser Servo'} {ch.sls.unit})"
@@ -565,7 +602,7 @@ class ChannelRow(Row):
 
     def link_dialog(self):
         d = LinkDialog(self, self.engine, self.engine.channels[self.n])
-        if d.exec():
+        if modal(d):
             host, laser = d.values()
             if host and self.win.may_link(self.engine, host, laser):
                 self.engine.link(self.n, host, laser)
@@ -573,7 +610,7 @@ class ChannelRow(Row):
     def dac_dialog(self):
         ch = self.engine.channels[self.n]
         d = DacDialog(self, ch)
-        if d.exec():
+        if modal(d):
             v = d.values()
             if not self.win.may_link(self.engine, v["device"], v["ao"], v["ff_ao"]):
                 return
@@ -590,19 +627,19 @@ class ChannelRow(Row):
     def settings_dialog(self):
         ch = self.engine.channels[self.n]
         d = LockDialog(self, ch)
-        if d.exec():
+        if modal(d):
             self.engine.set_params(self.n, d.params())
 
     def sls_dialog(self):
         ch = self.engine.channels[self.n]
         d = SlsDialog(self, self.engine, ch)
-        if d.exec():
+        if modal(d):
             self.engine.set_sls(self.n, d.params())
 
     def hop_dialog(self):
         ch = self.engine.channels[self.n]
         d = HopDialog(self, ch, take=lambda shg=None: self.engine.take_optimum(self.n, shg))
-        if d.exec():
+        if modal(d):
             self.engine.set_hop_params(self.n, d.params())
 
     def setup_dialog(self):
@@ -612,7 +649,7 @@ class ChannelRow(Row):
 
     def map_dialog(self):
         d = MapDialog(self, self.engine, self.n)
-        if d.exec():
+        if modal(d):
             self.win.map_window(self.engine, self.n)
 
     def model_dialog(self):
@@ -711,8 +748,7 @@ class RemoteRow(Row):
 
     def show_menu(self, pos):
         p, v = self.peer, self.v
-        m = QtWidgets.QMenu(self)
-        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        m = menu_of(self, f"channel {self.n} on {p.label}")
         self._menu = m
         name = f" {v['name']}" if v.get("name") else ""
         m.addAction(f"{p.label}: channel {self.n}{name}").setEnabled(False)
@@ -746,7 +782,7 @@ class RemoteRow(Row):
             return
         d = LockDialog(self, types.SimpleNamespace(n=self.n, lock=types.SimpleNamespace(p=LockParams.from_dict(lp))))
         d.setWindowTitle(f"Lock settings · channel {self.n} on {self.peer.label}")
-        if d.exec() and self.can():
+        if modal(d) and self.can():
             self._ask("lock_params", p=d.params().to_dict())
 
     def rename_dialog(self):
@@ -800,6 +836,7 @@ class Panel(QtWidgets.QFrame):
         self.win, self.peer, self.meter = win, peer, meter
         self.engine = meter.engine if meter is not None else None
         self.rows, self.row_list = {}, []
+        self.spare = {}  # channel -> its row, no longer shown: kept (hidden) for when it is again (_place)
         self.folded = False
         self.framed = None
         self.color = C["line"]
@@ -858,8 +895,7 @@ class Panel(QtWidgets.QFrame):
             p.drawRoundedRect(QtCore.QRectF(self.rect()).adjusted(0.6, 0.6, -0.6, -0.6), 8, 8)
 
     def show_menu(self, pos):
-        m = QtWidgets.QMenu(self)
-        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        m = menu_of(self, f"wavemeter {self.label}")
         self._menu = m
         p = self.peer
         if self.framed:
@@ -950,20 +986,34 @@ class Panel(QtWidgets.QFrame):
         self._place(list(p.rows), lambda n: RemoteRow(self.win, self, n))
 
     def _place(self, wanted: list, make):
-        """Rows for the channels wanted, in that order: those there already kept, the others made."""
-        for n in list(self.rows):
+        """Rows for the channels wanted, in that order: those there already kept, the others made. A row no longer
+        wanted is hidden and kept for when it is wanted again, never deleted: this runs on the window's timer, also
+        while a dialog opened from that very row's menu is open (its channel switched off in the WLM software
+        meanwhile, say), and Qt deleting the row then deletes that dialog and that menu under the code still running
+        in them: the program ends there, with an access violation inside Qt (what its end of 20 December looked like;
+        that this was its cause is not proven)."""
+        was = list(self.rows)
+        for n in was:
             if n not in wanted:
                 row = self.rows.pop(n)
                 row.hide()
-                row.deleteLater()
+                self.rows_box.removeWidget(row)
+                self.spare[n] = row
         for row in self.rows.values():
             self.rows_box.removeWidget(row)
         for n in wanted:
             if n not in self.rows:
-                self.rows[n] = make(n)
+                row = self.spare.pop(n, None)
+                if row is None:
+                    row = make(n)
+                else:
+                    row.apply_fonts()  # (changed meanwhile, perhaps)
+                self.rows[n] = row
             self.rows_box.addWidget(self.rows[n])
             self.rows[n].setVisible(not self.folded)
         self.row_list = [self.rows[n] for n in wanted]
+        if sorted(was) != sorted(wanted):
+            trail.note(f"wavemeter {self.label}: rows {sorted(was)} -> {sorted(wanted)}")
         self.win.fit_later()
 
     # ------------------------------------------------------- this PC's
@@ -1537,9 +1587,14 @@ class HopDialog(QtWidgets.QDialog):
         self.enabled.setChecked(p.enabled)
         form.addRow(self.enabled)
         self.who = QtWidgets.QComboBox()
-        self.who.addItems(["this program, to the wavemeter", "its DLC pro, to a cavity (PDH / FALC)"])
+        self.who.addItems(["this program, to the wavemeter", "its DLC pro's own lock, to a cavity (PDH / FALC)"])
         self.who.setCurrentIndex(1 if p.cavity else 0)
+        self.who.setToolTip("Its DLC pro's own lock: the lock option of this laser's DLC pro (Lock, at its touch "
+                            "screen), a recovery switching it off and on.\nNot a laser an SLS unit locks, to the SLS "
+                            "cavity or to another laser: that is set under SLS lock…, and nothing is chosen here.")
         form.addRow("Locked by", self.who)
+        if getattr(ch, "no_lock", ""):  # (set so, and its DLC pro has none: Engine._probe_lock)
+            form.addRow("", Text(f"this DLC pro has no lock of its own ({ch.no_lock}): choose who locks it", "err"))
         sls = getattr(ch, "sls", None)
         self._sls = bool(sls is not None and sls.on)
         if self._sls:  # (an SLS unit locks it, not its DLC pro: nothing to choose here)
@@ -3184,6 +3239,7 @@ class MainWindow(QtWidgets.QWidget):
         self.panel_list = []
         self.colors = {}       # a wavemeter's name -> the colour of its frame
         self._peer_ids = None
+        self._retired = []  # panels no longer shown, to be deleted once nothing of theirs can be in use (_bury)
         self._meters_version = None
         self._fit_at = 0.0
         self._slow_at = 0.0
@@ -3254,6 +3310,7 @@ class MainWindow(QtWidgets.QWidget):
             self._slow(now)
 
     def _slow(self, now: float):
+        self._bury()
         if self.meters is not None and self.meters.poll():  # (another wavemeter of this PC's found)
             self._sync_locals()
         for panel in self.locals:
@@ -3328,8 +3385,7 @@ class MainWindow(QtWidgets.QWidget):
         locals_ = [have.get(id(meter)) or Panel(self, meter=meter) for meter in m.items]
         for panel in self.locals:
             if panel not in locals_:
-                panel.hide()
-                panel.deleteLater()
+                self._retire(panel)
         folded = self.gui.get("folded") or []
         for k, panel in enumerate(locals_):
             if panel not in self.locals and panel.label in folded:
@@ -3339,6 +3395,21 @@ class MainWindow(QtWidgets.QWidget):
         self._peer_ids = None  # (the other PCs' panels after these)
         self._frame_locals()
         self.fit_later()
+
+    def _retire(self, panel):
+        """A panel no longer shown (its wavemeter hidden, its PC forgotten): hidden now, deleted later (_bury)."""
+        panel.hide()
+        self.panels_box.removeWidget(panel)
+        trail.note(f"wavemeter {panel.label}: its panel no longer shown")
+        self._retired.append(panel)
+
+    def _bury(self):
+        """The panels retired are deleted, once no dialog and no menu is open and this is the window's own event loop
+        (nested): one of them may be a retired panel's, or one of its rows'."""
+        if self._retired and not nested():
+            gone, self._retired = self._retired, []
+            for panel in gone:
+                panel.deleteLater()
 
     def _frame_locals(self):
         framed = self.several or bool(self.panel_list)
@@ -3414,9 +3485,7 @@ class MainWindow(QtWidgets.QWidget):
         self._peer_ids = ids
         for pid in list(self.panels):
             if pid not in ids:
-                panel = self.panels.pop(pid)
-                panel.hide()
-                panel.deleteLater()
+                self._retire(self.panels.pop(pid))
         for panel in self.panels.values():
             self.panels_box.removeWidget(panel)
         folded = self.gui.get("folded") or []
@@ -3496,7 +3565,7 @@ class MainWindow(QtWidgets.QWidget):
         if share is None:
             return
         d = ShareDialog(self, share, f"Network · {share.label}" if self.several else "Network", self.api)
-        if d.exec():
+        if modal(d):
             artiq = [share.settings.get(k) for k in ("artiq", "artiq_port", "artiq_from", "lan")]
             share.settings.update(d.values())
             for panel in self.locals:  # (the network's settings are all of theirs)
@@ -3521,8 +3590,7 @@ class MainWindow(QtWidgets.QWidget):
             panel.engine.start_discovery()
 
     def show_menu(self, pos):
-        m = QtWidgets.QMenu(self)
-        m.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        m = menu_of(self, "window")
         m.addAction("Rescan LAN   F5", self.rescan)
         if self.share is not None:
             m.addAction("Network…", self.share_dialog)
@@ -3545,6 +3613,17 @@ class MainWindow(QtWidgets.QWidget):
             a.setToolTip("No new reading for 30 s while it shows one, or closed by itself: closed (killed if it hangs) "
                          "and started again, at most every 10 minutes")
             a.toggled.connect(lambda on: [e.set_wlm_restart(on) for e in restartable])
+        switchable = [panel.engine for panel in self.locals if getattr(panel.engine.source, "switchable", False)]
+        if switchable:
+            a = m.addAction("Switch off a wavemeter channel that has gone dark")
+            a.setCheckable(True)
+            a.setChecked(all(e.dark_off for e in switchable))
+            a.setToolTip("A laser that had light (or that is locked or watched here) and gives the wavemeter none for "
+                         "30 s, with nothing at work on it: its\nchannel's ‘Use’ is unticked, so the wavemeter does "
+                         "not spend its longest exposure on it and read every other channel that\nmuch more seldom. "
+                         "Its row says so; it is switched on again for a look now and then, for a recovery of it, by "
+                         "Lock or\nRelock, and left on once it has light.")
+            a.toggled.connect(lambda on: [e.set_dark_off(on) for e in switchable])
         a = m.addAction("Always on top")
         a.setCheckable(True)
         a.setChecked(bool(self.gui.get("on_top")))
@@ -3667,7 +3746,7 @@ class MainWindow(QtWidgets.QWidget):
         if ref is None:
             return
         d = ReferenceDialog(self, ref)
-        if not d.exec():
+        if not modal(d):
             return
         params, thz = d.params(), d.new_anchor_thz()
         if thz is not None or params.scale != ref.p.scale:

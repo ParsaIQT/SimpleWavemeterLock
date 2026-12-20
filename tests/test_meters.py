@@ -232,13 +232,17 @@ def test_logs_and_demo_serials():
 
 def test_errors_kept_next_to_the_settings(tmp_path):
     """Every error nothing caught (in the window's code, in a thread) logged with its traceback to ...-errors.log next
-    to the settings file, the program going on; a crash of the interpreter itself to ...-crash.log."""
+    to the settings file, the program going on; a crash of the interpreter itself to ...-crash.log, after which
+    version started when and what was done in the window since, each with its time (20 December: a crash's dump with
+    no date, and nothing of what led to it)."""
     import faulthandler
     import logging
+    import re
     import sys
     import threading
 
     from wmlock import __main__ as entry
+    from wmlock import trail
 
     hooks = sys.excepthook, threading.excepthook
     root = logging.getLogger()
@@ -259,7 +263,20 @@ def test_errors_kept_next_to_the_settings(tmp_path):
         text = errors.read_text()
         assert "CRITICAL wmlock MainThread: uncaught ValueError (the program goes on)" in text
         assert "ValueError: in the window's code" in text and "uncaught ZeroDivisionError in thread a worker" in text
+        trail.note("channel 5 Sirius: SLS lock…\nopened")
+        lines = crash.read_text(encoding="utf-8").splitlines()
+        stamp = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d "
+        assert re.fullmatch(stamp + r"started: version \d+\.\d+\.\d+ of \d{4}-\d\d-\d\d(, commit \w{7})?, "
+                            r"Python 3\.\S+ on .+, process \d+", lines[0]), lines[0]
+        assert re.fullmatch(stamp + "channel 5 Sirius: SLS lock… opened", lines[1]), lines[1]
+        big = tmp_path / "big-crash.log"
+        big.write_text("".join(f"line {k}\n" for k in range(200_000)), encoding="utf-8")
+        trail.trim(big)
+        kept = big.read_text(encoding="utf-8").splitlines()
+        assert kept[0] == "(older entries dropped)" and kept[-1] == "line 199999" and kept[1].startswith("line ")
+        assert 300_000 < big.stat().st_size <= trail.KEEP + 30
     finally:
+        trail.to(None)
         for h in [h for h in root.handlers if h not in before]:
             root.removeHandler(h)
             h.close()

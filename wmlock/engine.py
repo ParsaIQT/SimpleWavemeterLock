@@ -82,6 +82,18 @@ it off again when it is over; switched off during one, it is switched on again
 at once. A laser this program locks to the wavemeter is held where it is (its
 lock goes on when readings do). A channel the switch stops measuring for
 another reason (not cycling) unlocks as before.
+
+A channel that goes dark (no light of a laser that had some, or that this
+program locks or watches) has the wavemeter at its longest exposure, to see
+nothing: every other channel is read that much more seldom, and the locks on
+them are that much slower (Sirius, 20 December: not lasing, its channel left on,
+the 935's lock crawling all morning). Dark for DARK_S with nothing at work on it
+(Engine._dark), its channel is switched off by this program (Channel.dark
+'off'), and its row says so. It is switched on again for whatever needs its
+readings (a recovery, a look, Lock or Relock clicked), and now and then for a
+look by itself (DARK_LOOKS): with light again it stays on, else off again. Ticked
+by someone in the WLM software, it is theirs: left on until it has had light
+again. Not with the option off (config 'dark_off': False).
 """
 from __future__ import annotations
 
@@ -103,7 +115,7 @@ from .dlcpro import SCAN_OUT, DLCPro, DecopError, Device, discover, drives, outp
 from .dropouts import Monitor as DropoutMonitor
 from .dropouts import log as drop_log
 from .keep import ModeWatch
-from .lasermap import FOLDER, LOOK, MODEL_MIN, MapFile, MapPlan, Mapper, MapRunner, file_name, fmt_time
+from .lasermap import DARK, FOLDER, LOOK, MODEL_MIN, MapFile, MapPlan, Mapper, MapRunner, file_name, fmt_time
 from .lock import Lock, LockParams
 from .modehop import HOP_MIN, SEED_FLOOR, Guard, HopParams, Recenter, Runner, Stays, ff_does, perform
 from .observe import Observation
@@ -406,6 +418,20 @@ class Channel:
         self.look_until = 0.0  # the look ends then at the latest
         self.look_next = 0.0   # no look before then...
         self.look_due = ""     # ...one asked for sooner is made then: why
+        # no light of it on the wavemeter (Engine._dark)
+        self.lit = False       # it has shown light since its channel was last switched on by someone (or the start)
+        self.unlit = None      # time.monotonic(): no light of it since then, by what the wavemeter says (None: light,
+        #                        or no telling)
+        self.dark = ""         # 'off': its channel switched off by this program for want of light; 'look': being
+        #                        switched on for a look; 'back': on again (a look, a recovery), not yet seen lit
+        self.dark_t = 0.0      # time.time(): switched off then...
+        self.dark_for = 0.0    # ...dark that long by then (s)...
+        self.dark_cycle = 0.0  # ...the others read only every so many s meanwhile (0: no telling)
+        self.dark_next = 0.0   # time.monotonic(): its next look (dark 'off')...
+        self.dark_wall = 0.0   # ...as time.time()
+        self.dark_hold = 0.0   # time.monotonic(): not switched off before then (the wavemeter would not: later)
+        self.dark_until = 0.0  # time.monotonic(): being switched on for a look, on by then or not at all
+        self.dark_looks = 0    # looks since it was switched off, all without light
         self.look_n = (0, 0)   # readings in a row in the look: on target, off target
         self.looked = ""       # what the last look found
         self.looked_t = 0.0
@@ -426,6 +452,9 @@ class Channel:
         #                        not hold, it is not left again: Recenter.shift_off)
         # an SLS unit locks it (sls.py)
         self.sls = SlsParams.from_dict(cfg.get("sls"))
+        if self.sls.on:  # (so its DLC pro does not: whatever was chosen before the unit was)
+            self.hop.cavity = False
+        self.no_lock = ""      # its DLC pro has no lock of its own, and is said to lock it to a cavity: what it said
         self.sls_view = None   # sls.View: its unit's last poll
         self.sls_error = ""    # its unit does not answer: why ('': it does)
         self.sls_since = None  # time.time(): holding since then, by its unit's polls (None: not holding)
@@ -705,6 +734,13 @@ class Channel:
         return self.runner.asking if self.state == "recovering" and self.runner is not None else ""
 
 
+def lock_missing(exc) -> bool:
+    """A DLC pro's answer to one of its lock's parameters that says it has no lock (the option not there: 'Error: -20
+    unavailable on your system'; a firmware that does not know the parameter)."""
+    text = str(exc).lower()
+    return "unavailable" in text or "unknown param" in text
+
+
 class Controller(threading.Thread):
     """Owns the connection to one DLC pro; every network call happens here."""
 
@@ -894,6 +930,11 @@ class Engine:
     LOOK_GAP = 60.0  # s: ...and comes this long after the last at the soonest
     LOOK_N = 5       # readings in a row on target (its locks saying locked) end a look; off target, it is relocked
     WAIT_S = 10.0    # s a recovery waits for readings once its wavemeter channel is switched on for it
+    DARK_S = 30.0    # s without light, nothing at work on it, before a channel is switched off (4 rounds at least)
+    DARK_LOOK_S = 6.0  # s a look at a channel switched off for want of light lasts at least (2.5 rounds, 60 s at most)
+    DARK_LOOKS = (60.0, 120.0, 300.0, 600.0, 1800.0)  # s after it was switched off (after the look before) to its
+    #                                                    looks; then every 1800 s
+    DARK_AGAIN_S = 300.0  # s before another go at switching one off that the wavemeter would not switch off
     FINE_S = 900.0   # s: where it was last on target as it should be, if that recent, is where its right mode is
     OBSERVE_N = 32          # lasers' locks observed at once at most (observe.py; the oldest dropped)
     OBSERVE_S = 7 * 86400.0  # s an observation not ended is kept at most
@@ -946,6 +987,7 @@ class Engine:
         self.source = make_source(self)
         if self.source is not None:  # (the WLM software stuck or gone: restarted, where the source can)
             self.source.restart = config.get("wlm_restart", True) is not False
+        self.dark_off = config.get("dark_off", True) is not False  # a channel gone dark is switched off (_dark)
 
     # ------------------------------------------------------------- lifecycle
     def start(self):
@@ -1083,6 +1125,7 @@ class Engine:
             for n in (set(self.active) | set(self.off)) - set(chans) - set(off):
                 ch = self.channels[n]
                 ch.off = ch.borrowed = False
+                ch.dark, ch.unlit = "", None
                 if ch.state != "off":
                     self._disengage(ch, "unlocked: channel no longer measured")
             self.active, self.off = chans, off
@@ -1098,8 +1141,12 @@ class Engine:
             log.warning(text)
             if not on:
                 ch.looked, ch.looked_t = text, time.monotonic()
+                if ch.dark == "off" and not ch.off:  # (dark, and it cannot be switched off: not again for a while)
+                    ch.dark, ch.dark_hold = "", time.monotonic() + self.DARK_AGAIN_S
                 return
             ch.borrowed = False  # (it is not on: nothing to switch off again)
+            if ch.dark == "look":
+                self._dark_wait(ch, time.monotonic())  # (its look: another time)
             if ch.mapper is not None:
                 if ch.off:
                     ch.mapper.cancel(text)
@@ -1115,11 +1162,12 @@ class Engine:
 
     def rows(self) -> list:
         """The channels to show: those measured, and those switched off that are locked, watched or being
-        recovered, or could be watched (Relock); not those hidden."""
+        recovered, or could be watched (Relock), or that this program switched off for want of light; not those
+        hidden."""
         with self.lock:
             chs = self.channels
             shown = set(self.active) | {n for n in self.off if chs[n].state != "off" or (
-                chs[n].relock and chs[n].hop.enabled and chs[n].device) or chs[n].sls.on}
+                chs[n].relock and chs[n].hop.enabled and chs[n].device) or chs[n].sls.on or chs[n].dark}
             return [n for n in sorted(shown) if not chs[n].hidden]
 
     # ------------------------------------------------ its channel switched off
@@ -1130,6 +1178,9 @@ class Engine:
         ch.off = True
         ch.freq = ch.raw = NAN
         ch.status = "channel off"
+        ch.unlit = None
+        if ch.dark != "off":  # (not by this program for want of light: by someone, theirs now)
+            ch.dark = ""
         ch.guard.pause()
         if ch.runner is not None:
             ch.runner.blind(True)
@@ -1147,6 +1198,14 @@ class Engine:
         meanwhile that this program did not switch it on for is looked at (and relocked if it is off target)."""
         ch.off = False
         ch.status = "waiting"  # (for its first reading)
+        if ch.dark in ("off", "look"):
+            if ch.dark == "look" or ch.borrowed:  # (by this program: a look, or something that needs its readings.
+                ch.dark, ch.unlit = "back", time.monotonic()  # Still dark it says nothing new: taken as dark)
+            else:  # (ticked by someone: theirs, left on until it has had light again)
+                ch.dark, ch.lit = "", False
+                log.info("channel %d: switched on again on the wavemeter by someone: left on", ch.n)
+        elif not ch.borrowed:
+            ch.lit = False
         if ch.runner is not None:
             ch.runner.blind(False)
         if not ch.borrowed and ch.state == "on" and ch.relock and not self._is_reference(ch):
@@ -1160,8 +1219,99 @@ class Engine:
         """Its wavemeter channel switched off again, if this program switched it on."""
         if ch.borrowed:
             ch.borrowed = False
+            if ch.dark == "back" and not ch.off:  # (switched off for want of light before: on while it has light
+                return                             # again, off again if it has none: _dark)
             self._switch(ch, False)
             log.info("channel %d: switched off again on the wavemeter", ch.n)
+
+    # ------------------------------------------------ no light of it
+    def _round(self, but: Channel) -> float:
+        """s the wavemeter takes for a round of its channels now, by how often it reads the others that have light
+        (0: no telling, none has)."""
+        out = 0.0
+        for n in self.active:
+            ch = self.channels[n]
+            if ch is but or ch.off or not ch.freq > 0 or not ch.gaps:
+                continue
+            last = sorted(list(ch.gaps)[-3:])
+            out = max(out, last[len(last) // 2])
+        return out
+
+    def _dark_busy(self, ch: Channel) -> bool:
+        """Something is at work on it, or needs its readings: its channel is not switched off under it."""
+        return (ch.state in ("recovering", "mapping", "engaging") or ch.runner is not None or ch.mapper is not None
+                or bool(ch.look_why) or ch.pending is not None or ch.borrowed or ch.hand is not None
+                or ch.steering is not None or self._is_reference(ch))
+
+    def _dark(self, ch: Channel, now: float):
+        """No light of it on the wavemeter (see the module): switched off once it has been dark DARK_S with nothing
+        at work on it, if another channel with light is read meanwhile (the one it slows); switched off, looked at
+        when its look is due; on again for a look (or what needed its readings), off again if it has shown no light
+        by the end of it."""
+        if ch.dark == "look":  # (asked to be switched on: on by now, or not at all)
+            if ch.off and now >= ch.dark_until:
+                self._dark_wait(ch, now)
+            return
+        if ch.dark == "off":
+            if ch.off and now >= ch.dark_next and self.dark_off and not self._dark_busy(ch):
+                self._dark_look(ch, now)
+            return
+        if ch.off or ch.unlit is None or not self.dark_off or not getattr(self.source, "switchable", False):
+            return
+        if self._dark_busy(ch) or now < ch.dark_hold:
+            return
+        back = ch.dark == "back"
+        if not back and not (ch.lit or ch.state != "off"):
+            return  # (never lit since someone switched it on: theirs, a fibre being aligned into it, say)
+        cycle = self._round(ch)
+        if not cycle and not any(o is not ch and not o.off and o.freq > 0
+                                 for o in (self.channels[n] for n in self.active)):
+            return  # (no other channel with light: none to read faster for it)
+        took = now - ch.unlit
+        wait = (min(max(self.DARK_LOOK_S, 2.5 * (ch.dark_cycle or cycle)), 60.0) if back
+                else max(self.DARK_S, 4.0 * cycle))
+        if took < wait:
+            return
+        if back:
+            ch.dark_looks += 1
+        else:
+            ch.dark_t, ch.dark_for, ch.dark_cycle, ch.dark_looks = time.time(), took, cycle, 0
+            log.warning("channel %d%s: no light of it for %.0f s%s: its wavemeter channel switched off, so the others "
+                        "are read at their rate; switched on again for a look now and then, for a recovery of it, or "
+                        "tick its ‘Use’ in the WLM software", ch.n, f" {ch.name}" if ch.name else "", took,
+                        f" (the others read only every {cycle:.1f} s meanwhile)" if cycle >= 0.5 else "")
+        ch.dark = "off"
+        self._dark_wait(ch, now)
+        self._switch(ch, False)
+        self.layout_version += 1
+
+    def _dark_wait(self, ch: Channel, now: float):
+        """Switched off for want of light: its next look."""
+        ch.dark = "off"
+        after = self.DARK_LOOKS[min(ch.dark_looks, len(self.DARK_LOOKS) - 1)]
+        ch.dark_next, ch.dark_wall = now + after, time.time() + after
+
+    def _dark_look(self, ch: Channel, now: float):
+        """Its channel, switched off for want of light, switched on for a look: has it light again?"""
+        ch.dark, ch.dark_until = "look", now + self.LOOK_S
+        self._switch(ch, True)
+
+    def _dark_lit(self, ch: Channel):
+        """Light of it again, its channel switched off for want of it before: left on."""
+        log.warning("channel %d%s: light on the wavemeter again: its channel left on", ch.n,
+                    f" {ch.name}" if ch.name else "")
+        if ch.dark == "off":  # (being switched off just now: on again)
+            self._switch(ch, True)
+        ch.dark, ch.dark_looks = "", 0
+        ch.borrowed = False  # (switched on for something, to be switched off again after it: no longer)
+        self.layout_version += 1
+
+    def look_now(self, n: int):
+        """Channel n, switched off for want of light: looked at now (its row's menu)."""
+        with self.lock:
+            ch = self.channels[n]
+            if ch.dark == "off" and ch.off:
+                self._dark_look(ch, time.monotonic())
 
     def _says_locked(self, ch: Channel) -> bool:
         return bool(ch.cavity_on) and says_locked(ch.cavity_txt) and (not ch.hop.shg or says_locked(ch.shg_txt))
@@ -1246,6 +1396,7 @@ class Engine:
             ch.tell()  # (its upkeep, its mode being kept: locked while its locks hold, as they are polled)
             if ch.pending is not None and now - ch.wait_since >= self.WAIT_S:
                 self._wait_over(ch)
+            self._dark(ch, now)
             if ch.look_why and now >= ch.look_until:
                 self._look_timeout(ch)
             elif ch.look_due and now >= ch.look_next:
@@ -1430,6 +1581,12 @@ class Engine:
                     ch.gaps.append(r.t - ch.t)
                 ch.raw, ch.status, ch.t = r.freq, r.status, r.t
                 ch.freq = r.freq if ref is None or r.ch == ref.channel else ref.correct(r.freq)
+                if r.freq > 0 or r.status == "overexposed":  # (light of it)
+                    ch.lit, ch.unlit = True, None
+                    if ch.dark:
+                        self._dark_lit(ch)
+                elif r.status in DARK and ch.unlit is None:  # (none: the wavemeter at its longest exposure for it)
+                    ch.unlit = r.t
                 if ch.observers:  # (its lock observed: how far it was)
                     wall = time.time() - (time.monotonic() - r.t)
                     for o in ch.observers:
@@ -1607,6 +1764,8 @@ class Engine:
                 return
             if self.reference is not None and self.reference.channel == n:
                 return  # the reference laser is locked to its cavity, not to the wavemeter
+            if ch.dark == "off" and ch.off:  # (switched off for want of light: has it some again?)
+                self._dark_look(ch, time.monotonic())
             if ch.sls.on:  # an SLS unit locks it: watched (a PLL's slave, guarded)
                 self._arm_sls(ch)
                 return
@@ -1620,6 +1779,9 @@ class Engine:
                 ch.set_setpoint(round_sig(C_NM_THZ / ch.freq))
                 self.dirty = True
             if ch.relock:
+                if ch.no_lock:  # (nothing there to watch or to relock: said, not watched in vain)
+                    ch.message = self.NO_LOCK.format(ch.no_lock)
+                    return
                 self._arm(ch)
                 return
             ch.state, ch.message = "engaging", ""
@@ -1799,6 +1961,20 @@ class Engine:
             self.config["wlm_restart"] = bool(on)
             if self.source is not None:
                 self.source.restart = bool(on)
+            self.dirty = True
+
+    def set_dark_off(self, on: bool):
+        """A channel gone dark is switched off on the wavemeter (on), or left on. Left on from now, those switched
+        off for it are switched on again."""
+        with self.lock:
+            self.dark_off = self.config["dark_off"] = bool(on)
+            for ch in self.channels.values():
+                if not on and ch.dark:
+                    was, ch.dark = ch.dark, ""
+                    if was == "off" and ch.off:
+                        self._switch(ch, True)
+                        log.info("channel %d: switched on again on the wavemeter (dark channels are left on now)",
+                                 ch.n)
             self.dirty = True
 
     def set_hidden(self, n: int, hidden: bool):
@@ -2036,8 +2212,10 @@ class Engine:
         if hop.enabled and hop.cavity:
             if not ch.trans_name:
                 self._find_trans(ch)
+            self._probe_lock(ch)
         else:
             self._unwatch_trans(ch)
+            self._no_lock(ch, "")
         self._detail(ch)
         names = hop.seed_names if hop.enabled else ()
         if ch.seed_name and ch.seed_name not in names:
@@ -2046,6 +2224,39 @@ class Engine:
         if names and not ch.seed_name:
             self._find_seed(ch)
         self._watch_drops(ch)
+
+    NO_LOCK = ("its DLC pro has no lock of its own ({}), so it cannot be what locks this laser to a cavity: say who "
+               "does (right-click › Mode-hop recovery… › Locked by)")
+
+    def _probe_lock(self, ch: Channel):
+        """Said to be locked to a cavity by its DLC pro: has that a lock at all? One without the option answers its
+        lock's parameters with an error ('unavailable on your system'), and no recovery of this laser can begin (it
+        asks that lock first). Said in its row now, when it is set so, not found out when it hops."""
+        key, laser = ch.device, ch.laser
+
+        def job(client):
+            why = ""
+            try:
+                client.get_bool(f"laser{laser}:{CAVITY_LOCK}")
+            except DecopError as exc:
+                why = str(exc) if lock_missing(exc) else ""
+            with self.lock:
+                if ch.device == key and ch.laser == laser and ch.hop.enabled and ch.hop.cavity:
+                    self._no_lock(ch, why)
+
+        self._controller(key).submit(job)
+
+    def _no_lock(self, ch: Channel, why: str):
+        """Its DLC pro said its lock is not there (why; '': it is, or it is no longer said to lock it)."""
+        if why and why != ch.no_lock:
+            log.warning("channel %d: %s", ch.n, self.NO_LOCK.format(why))
+        if ch.no_lock and ch.message == self.NO_LOCK.format(ch.no_lock):
+            ch.message = ""  # (what was said of it before)
+        ch.no_lock = why
+        if why and ch.state == "on" and ch.relock and not ch.sls.on:  # (watched in vain: nothing there to say it is
+            self._disengage(ch, self.NO_LOCK.format(why))              # locked, nothing to relock it with)
+        elif why and ch.state != "recovering":
+            ch.message = self.NO_LOCK.format(why)
 
     def _find_seed(self, ch: Channel):
         """Which parameter shows its seed power (the first of HopParams.seed_names it has), and its TA's
@@ -2426,6 +2637,13 @@ class Engine:
             ch.sls = params
             if ch.sls_guard is not None:
                 ch.sls_guard.p = params
+            if params.on and ch.hop.cavity:
+                # (an SLS unit locks it, so its DLC pro does not: left on, a recovery would ask its DLC pro's lock
+                # first, and one without a lock option ends it there: 29 November and 20 December, Sirius)
+                ch.hop.cavity = False
+                log.info("channel %d: an SLS unit locks it now: no longer taken as locked by its DLC pro", ch.n)
+                if ch.device and not ch.dac:
+                    self._watch_hop(ch)
             self._watch_sls(ch)
             self.layout_version += 1
             self.dirty = True
@@ -2746,6 +2964,8 @@ class Engine:
         if not ch.off and ch.t > 0 and not ch.freq > 0 and mono - ch.t <= self.BEAT_FRESH_S and (
                 row is None or row["f"]):
             far = f"no reading ({ch.status or 'none'}): it may not lase"
+        elif ch.dark:  # (its channel switched off for it, or on again with nothing seen yet)
+            far = "no light of it on the wavemeter: it may not lase"
         hopped = f"{ch.beat_e / 1e3:+.3f} GHz from its beat point" if ch.hop_n >= 2 and ch.beat_e is not None else ""
         dev = row.get("dev") if row is not None else None
         master_off = (f"it reads {dev:+.0f} MHz from its own setpoint" if dev is not None and math.isfinite(dev)
@@ -3535,6 +3755,8 @@ class Engine:
             ch = self.channels[n]
             if ch.dac:
                 params.enabled = False  # (mode-hop recovery needs a DLC pro)
+            if ch.sls.on:
+                params.cavity = False   # (an SLS unit locks it, not its DLC pro: set_sls)
             if ch.state == "on" and (params.cavity != ch.hop.cavity or (params.cavity and not params.enabled)):
                 self._disengage(ch, "")  # locked to the wavemeter, or watched, as it no longer should be
             ch.hop = params
@@ -3858,7 +4080,9 @@ class Engine:
             a0 = client.get_float(p + CURRENT_ACT)
             clip = client.get_float(p + "dl:cc:current-clip")
             v0 = client.get_float(p + piezo)
-            locked = cavity and (relock or client.get_bool(p + CAVITY_LOCK))
+            # (asked even if it is to be relocked whatever it says: a DLC pro without a lock says so here, before
+            # anything is touched)
+            locked = cavity and (client.get_bool(p + CAVITY_LOCK) or relock)
             with self.lock:
                 if ch.token == tok:
                     self._begin_when_read(ch, (i0, a0, clip, v0, locked, quick, c), urgent)
@@ -3866,7 +4090,11 @@ class Engine:
         def failed(exc):
             with self.lock:
                 if ch.token == tok:
-                    self._recovery_failed(ch, f"cannot read the laser's settings: {exc}")
+                    if cavity and isinstance(exc, DecopError) and lock_missing(exc) and CAVITY_LOCK in str(exc):
+                        ch.no_lock = str(exc)
+                        self._recovery_failed(ch, self.NO_LOCK.format(exc))
+                    else:
+                        self._recovery_failed(ch, f"cannot read the laser's settings: {exc}")
 
         c.submit(job, failed)
 

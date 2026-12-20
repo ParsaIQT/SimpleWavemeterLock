@@ -5,13 +5,16 @@ import argparse
 import faulthandler
 import logging
 import logging.handlers
+import os
+import platform
 import sys
 import threading
 import zlib
 from pathlib import Path
 
+from . import __date__, __version__
 from . import config as cfgfile
-from . import rpc
+from . import rpc, trail
 from .engine import DAC_LOCK, Engine
 from .lock import LockParams
 from .meters import Elsewhere, Meter, Meters
@@ -33,10 +36,24 @@ def log_paths(path, serial=None):
 _crash_file = None  # (kept open: where faulthandler writes)
 
 
+def build() -> str:
+    """Which version this is: its number and date, and its commit if it runs from a git clone."""
+    text = f"{__version__} of {__date__}"
+    try:
+        git = Path(__file__).resolve().parent.parent / ".git"
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if head.startswith("ref: "):
+            head = (git / head[5:]).read_text(encoding="utf-8").strip()
+        return f"{text}, commit {head[:7]}" if head else text
+    except OSError:
+        return text
+
+
 def keep_errors(path):
     """Errors kept, next to the settings file: warnings and every error nothing caught (in the window, in a thread),
     with its traceback, in ...-errors.log (1 MB, and the two before), the program going on where it can; the
-    interpreter itself dying (a crash in Qt, say), where each thread was, in ...-crash.log. Their paths, or None."""
+    interpreter itself dying (a crash in Qt, say), where each thread was, in ...-crash.log, after what was done in the
+    window before it, each with its time (trail.py). Their paths, or None."""
     global _crash_file
     path = Path(path)
     dot = "." if path.name.startswith(".") else ""
@@ -44,9 +61,13 @@ def keep_errors(path):
     crash = errors.with_name(errors.name.replace("-errors.log", "-crash.log"))
     try:
         handler = logging.handlers.RotatingFileHandler(errors, maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+        trail.trim(crash)
         _crash_file = open(crash, "a", encoding="utf-8")
     except OSError:
         return None
+    trail.to(_crash_file)
+    trail.note(f"started: version {build()}, Python {platform.python_version()} on {platform.platform()}, "
+               f"process {os.getpid()}")
     handler.setLevel(logging.WARNING)
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(threadName)s: %(message)s",
                                            "%Y-%m-%d %H:%M:%S"))

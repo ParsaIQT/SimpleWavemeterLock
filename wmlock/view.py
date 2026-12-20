@@ -63,7 +63,8 @@ def row(e, n: int, now: float) -> dict:
     if valid:
         v["bad"], v["bad_c"] = "", "fg"
     elif ch.off:
-        v["bad"], v["bad_c"] = "off", "dim"  # (its wavemeter channel: the info line says so)
+        # (its wavemeter channel: the info line says so; switched off by this program for want of light: that)
+        v["bad"], v["bad_c"] = ("no light", "err") if ch.dark else ("off", "dim")
     else:
         v["bad"], v["bad_c"] = ch.status or "—", "dim" if ch.borrowed else "err"
     v["ref_unit"] = ref is not None and ref.active
@@ -140,8 +141,28 @@ def _mapping(ch, now: float):
     return text, "accent", ""
 
 
+def dark_text(ch) -> str:
+    """Its wavemeter channel switched off by this program for want of light (Engine._dark): since when, and when it
+    is looked at again ('': it is not)."""
+    if ch.dark == "off":
+        return (f"NO LIGHT on the wavemeter: its channel switched off at "
+                f"{time.strftime('%H:%M', time.localtime(ch.dark_t))} so the others are read at their rate; looked at "
+                f"again at {time.strftime('%H:%M', time.localtime(ch.dark_wall))}")
+    if ch.dark:
+        return "NO LIGHT on the wavemeter: its channel switched on again, for a look"
+    return ""
+
+
 def _info(e, ch, now: float):
     """(text, colour, prompt) of the line under the digits."""
+    text, colour, prompt = _said(e, ch, now)
+    dark = dark_text(ch)
+    if dark and ch.state not in ("recovering", "mapping"):  # (those say what they do: they have it switched on)
+        text, colour = f"{text}   {dark}", colour if colour == "err" else "warn"
+    return text, colour, prompt
+
+
+def _said(e, ch, now: float):
     if ch.state == "recovering":
         text, colour, prompt = _recovery(ch, now)
         if ch.reported == "on":  # (its upkeep, its mode being kept: locked, as told; what would be wrong with that)
@@ -425,7 +446,16 @@ def notes(e, n: int) -> str:
             text += f"\nits unit says: {v.said()} (a poll takes {v.took * 1e3:.0f} ms)"
     if ch.sls_note:
         text += f"\nits SLS lock, last: {ch.sls_note}"
-    if ch.off:
+    if ch.off and ch.dark:
+        text += (f"\nits wavemeter channel was switched off by this program at "
+                 f"{time.strftime('%H:%M:%S', time.localtime(ch.dark_t))}: no light of it for {ch.dark_for:.0f} s "
+                 f"(the wavemeter at its longest exposure for it"
+                 + (f": the others read only every {ch.dark_cycle:.1f} s meanwhile" if ch.dark_cycle >= 0.5 else
+                    ", every other channel read that much more seldom")
+                 + f"). Switched on again for a look at {time.strftime('%H:%M', time.localtime(ch.dark_wall))} "
+                 f"({ch.dark_looks} so far, without light), for a recovery of it, by Lock or Relock, or by ticking "
+                 f"its 'Use' in the WLM software; left on once it has light")
+    elif ch.off:
         text += "\nits wavemeter channel is switched off ('Use' unticked in the WLM software)"
     if ch.note:
         text += f"\nlast recovery: {ch.note}"

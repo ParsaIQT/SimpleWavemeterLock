@@ -499,15 +499,19 @@ how it gets back onto its mode, lasing, the cavity lock, what it has learned), a
 for most lasers.
 
 **What to pick.** *Locked by*: who holds the laser on its frequency. *This program, to the wavemeter*
-for a laser whose row says *Lock*; *its DLC pro, to a cavity* for one its DLC pro locks (PDH, FALC),
-whose row says *Relock*. A laser an **SLS unit** locks (*SLS lock…*: a PLL beat lock, or an SLS Laser
-Servo) has nothing to choose there: the dialog says so, and its recovery lets that lock go, puts the
-laser back on its mode and on target, and has it locked again. *It has an SHG stage*: ticked for a
+for a laser whose row says *Lock*; *its DLC pro's own lock, to a cavity* for one its DLC pro itself
+locks (the DLC pro's lock option: PDH, FALC), whose row says *Relock*. A laser an **SLS unit** locks
+(*SLS lock…*: a PLL beat lock, or an SLS Laser Servo) has nothing to choose there, although it is
+locked to a cavity too: the dialog says so, the choice is dropped the moment its unit is set (and when
+the settings are read), and its recovery lets that lock go, puts the laser back on its mode and on
+target, and has it locked again. A DLC pro **without a lock of its own** said to be what locks the laser
+says so on its row at once (*its DLC pro has no lock of its own (… unavailable on your system) …*), and
+*Relock* does not pretend to watch it. *It has an SHG stage*: ticked for a
 TA-SHG or DL-SHG pro. *Method*: leave it on *automatic* (with an SHG stage, the catch; else by its
 laser's model if it has one; else a map), unless you have a reason.
 
-* **Locked by**: *this program, to the wavemeter*, or *its DLC pro, to a cavity*
-  (a DLC pro lock with PDH and FALC, say).
+* **Locked by**: *this program, to the wavemeter*, or *its DLC pro's own lock, to a cavity*
+  (a DLC pro lock with PDH and FALC, say; not an SLS unit's lock: that is *SLS lock…*).
 * **It has an SHG stage**: for a TA-SHG / DL-SHG pro. Its SHG cavity is used to see how
   single-mode the master is, and is relocked afterwards (see *SHG lasers* below).
 * **Nominal current**: the laser's normal current **as measured** (`current-act`, the DLC pro's
@@ -724,6 +728,40 @@ Switching channels needs the GUI on the wavemeter PC (`wlmData.dll`, as by defau
 unticked channel as gone: its laser is unlocked as before, *channel no longer measured*). A
 channel that is not measured for another reason (the switch not cycling) unlocks its laser.
 A laser this program locks to the wavemeter is held meanwhile (see *The lock*).
+
+### A channel gone dark is switched off
+
+A channel with no light on it costs every other channel dearly: the wavemeter lengthens its exposure
+as far as it goes, to see nothing, and each round of the switch takes that much longer. A lock on
+another channel gets one reading in that time, and is that much slower. (20 December: Sirius not
+lasing, its channel left on, and the 935's lock crawling until someone unticked it.)
+
+So the program unticks such a channel's *Use* itself:
+
+* **When**: the wavemeter has said *low signal* or *no signal* of it for 30 s (and four rounds of
+  the switch), with nothing at work on it (no recovery, look or map of it, nothing waiting for its
+  readings), while another channel with light is being read. Only a laser that **had light** since
+  its channel was last ticked, or that is locked or watched here: a channel that never showed any
+  (ticked by someone: a fibre being aligned into it) is left alone, and so is the reference laser.
+* **What you see**: its row stays, reading *no light*, with *NO LIGHT on the wavemeter: its channel
+  switched off at 05:36 so the others are read at their rate; looked at again at 05:37*; the console
+  and the errors log say it too, and how slowly the others were read meanwhile. A lock on it is held
+  where it is; a laser watched stays watched.
+* **Back on**: for whatever needs its readings (a recovery of it, a look, *Lock* or *Relock* clicked;
+  right-click › *No light: switch its wavemeter channel on for a look now*), and by itself for a
+  **look** after a minute, then 2, 5 and 10 minutes apart, then every 30 minutes: a few seconds each
+  (two and a half rounds as slow as it made them). With light again it is **left on**, and what
+  locked or watched it goes on; without, off again. A failed recovery of it has it off again the
+  moment it ends. Light that comes back between two looks is seen at the next one, not before: a
+  laser brought back by hand is seen at once with *look now*, or its *Use* ticked.
+* **Ticked by someone** in the WLM software, it is theirs: left on, dark as it is, until it has had
+  light again.
+* **Off**: right-click empty space › untick *Switch off a wavemeter channel that has gone dark*
+  (remembered; channels switched off for it are switched on again). It needs what switching
+  channels needs (above).
+
+A recovery of a dark laser still needs its channel on while it runs: the others are slow for as long
+as that takes.
 
 ### Lock dropouts
 
@@ -1888,6 +1926,17 @@ night. Guarded:
    (**BEAT LOCK LOST** · *gave up: … tries again in …*), then tries again; given up three times in a row, it tries no
    more until you click *Relock* (something else is wrong: look at it).
 
+**A slave that stays dark** (it will not lase again, its TA off: nothing a recovery can do) has its wavemeter channel
+switched off the moment its recovery fails (*A channel gone dark is switched off*), so the lasers still locked are
+read at their rate; each try of its guard switches it on, and off again after; a try that brings it back leaves it on.
+
+**Not “locked by its DLC pro”.** A slave or a master an SLS unit locks is never taken as locked by its DLC pro's own
+lock, whatever *Mode-hop recovery… › Locked by* said before its unit was set. (29 November and 20 December, Sirius:
+set so, because it is locked to a cavity; its DLC pro has no lock option, and answers its lock's parameters *Error:
+-20 unavailable on your system*. Every recovery asked that lock first and ended there, nothing touched: *its mode-hop
+recovery failed: cannot read the laser's settings: laser1:dl:lock:lock-enabled: …*, three times, and the laser was
+left not lasing, its TA off. The simulation does the same with the old code, and recovers it with this.)
+
 Meanwhile the row says *Relocking*, and what it is doing; click it to stop (its PLL is left as it is: released). Its PLL
 switched off at its box stops the guard (*watching stopped: its PLL was switched off at its box*); its autolock
 switched on, the autolock has it (watched, not guarded).
@@ -2445,7 +2494,21 @@ itself, as you would:
 * **The program closed by itself**: what it last said is in your user folder (on Windows `C:\Users\you\`), next
   to its settings: `.simplewavemeterlock-errors.log` (warnings, and every error nothing caught, with where it happened:
   the program now goes on after those) and `.simplewavemeterlock-crash.log` (where each thread was if Python itself
-  died). The window it was started from shows the same.
+  died). The window it was started from shows the same. The crash log also has, each with its time, which version
+  started (its date, and its commit from a git clone) and what was done in the window since: every menu entry chosen,
+  every dialog opened and how it was closed, the rows shown changing. A crash's dump follows what led to it; send the
+  file as it is.
+* **It closed while settings were being changed** (20 December: *Windows fatal exception: access violation*, on the
+  window's thread, inside Qt: none of the program's own code running, no dialog open; the last line of the errors log is
+  Sirius's *SLS lock* being set to nothing). One thing the window did while running can end so: it **deleted
+  rows**. A channel not measured (its *Use* unticked) keeps its row only while its *SLS lock* or its *Relock* is set:
+  with those set to nothing the row was deleted at the window's next refresh, and with it the dialogs and the menu just
+  used, which Qt keeps under the row they were opened from; and a row whose channel was unticked while its dialog or its
+  menu was open was deleted under them. Now a row is never deleted while the program runs (hidden, and used again when
+  its channel is shown again), a wavemeter's panel only when no dialog or menu is open, and a dialog is deleted once it
+  has closed instead of staying, hidden, under its row. **That this was the cause is not proven**: whether Sirius's
+  channel was unticked by then is in no log, and the dump does not say what was being done, which is why the crash log
+  now does.
 * ***Test*: port 8080 times out, though VNC to the unit works**: VNC (port 5900) reaching it means the network does;
   then its HTTP server does not answer. *Test* tells which: *does not answer at all* while VNC answers (something
   drops port 8080: a firewall on the unit or between, or its HTTP server not running), or *takes connections but does
@@ -2673,6 +2736,7 @@ wmlock/share.py      the other PCs: found, their rows shown, adjustments asked a
 wmlock/rpc.py        calls from other programs (sipyco's pc_rpc, both encodings), for every laser on every PC
 wmlock/observe.py    a laser's lock observed for ARTIQ: its dropouts and unlocks, as [unix time, s]
 wmlock/gui.py        Qt window
+wmlock/trail.py      what was done in the window, noted in the crash log with its time
 wmlock/sim.py        simulated wavemeter, mode-hopping lasers (and TAs), fake DLC pros (demo and tests)
 wmlock/trials.py     random lasers, simulated, recovered and kept, in numbers: python -m wmlock.trials
 wmlock/simsls.py     simulated SLS units: their HTTP server, a Laser Servo that drops out, a PLL that runs away
@@ -2712,7 +2776,12 @@ client and protocol, without sockets. SLS lock electronics are simulated as HTTP
 whose lock drops out now and then, and one- and 3-channel PLLs whose manual lock runs a slave's current
 and piezo to their rails once its master's lock is lost, the slave stopping lasing and its TA switching
 itself off; the guard is tested step by step, and end to end on that night (released before the slave
-stops, recovered when it has, relocked). Several PCs are tested with two or three copies in one
+stops, recovered when it has, relocked). Sirius's 20 December too: a slave said to be locked by a DLC pro that has
+no lock of its own (its lock's parameters answered *unavailable on your system*) is recovered all the same, where
+the code before left it dark; one that will not lase again has its wavemeter channel switched off between its guard's
+tries, the simulated wavemeter exposing a dark channel as long as the real one does and the master read at its rate
+again once it is off; a locked laser gone dark is switched off, looked at, and left on with light; one someone ticks
+is left to them; none with no other channel to read faster. Several PCs are tested with two or three copies in one
 process, each with its own simulated wavemeter and DLC pros, over the loopback interface: found
 directly and through another, rows shown as they are, adjustments done once (also when tries
 are lost, overtaken or stale), refused when not allowed, keys and groups that keep others out,

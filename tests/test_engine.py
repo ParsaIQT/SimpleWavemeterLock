@@ -840,6 +840,36 @@ def test_relock_needs_recovery_enabled(quiet_demo):
         e.stop()
 
 
+def test_a_dlc_pro_without_a_lock_cannot_be_what_locks_it(quiet_demo):
+    """'Locked by: its DLC pro, to a cavity' set on a laser whose DLC pro has no lock of its own (it answers its
+    lock's parameters 'unavailable on your system'): said in its row at once, Relock does not watch it in vain, and
+    nothing of it is written; locked by this program again, it is locked and recovered as ever."""
+    from wmlock.modehop import HopParams
+    from wmlock.sim import CommandError
+
+    def unavailable():
+        raise CommandError("-20 unavailable on your system")
+
+    demo, dlc = quiet_demo, quiet_demo.dlcs[0]
+    dlc.params["laser1:dl:lock:lock-enabled"] = unavailable
+    e, ch = hop_engine(demo, 1, dlc.key, 1, dict(enabled=True, cavity=True))
+    said = e.NO_LOCK.format("laser1:dl:lock:lock-enabled: Error: -20 unavailable on your system")
+    try:
+        assert wait_for(lambda: ch.no_lock, 3) and ch.message == said
+        e.engage(1)
+        assert ch.state == "off" and ch.message == said and dlc.sets == 0
+        e.set_hop_params(1, HopParams(enabled=True, step=0.2))  # (locked by this program, to the wavemeter)
+        assert ch.no_lock == "" and ch.message == ""
+        e.engage(1)
+        assert wait_for(lambda: ch.state == "on" and ch.guard.armed, 5), ch.message
+        demo.laser(1).hop_mode(+1)
+        assert wait_for(lambda: ch.state == "recovering", 3)
+        assert wait_for(lambda: ch.state == "on", 30), ch.message
+        assert demo.laser(1).ecdl.m == 0 and ch.message == ""
+    finally:
+        e.stop()
+
+
 def test_nominal_current_is_the_measured_one(quiet_demo):
     """The SHG laser's measured current is 0.42 mA below its set current: the nominal current, its
     window and what is shown are measured; the recovery writes set currents to match."""
