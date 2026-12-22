@@ -2844,12 +2844,12 @@ the picture is right. Where it was cheap the simulator was moved away from what 
 
 | kept for 6 h, 12 lasers of each: hopped | shg | dl | blue | red |
 |---|---|---|---|---|
-| two modes over a tenth of a mode's range before a hop | 0 of 12 | 4 of 12, 3 at the edge of its window | 3 of 12 | 4 of 12 |
+| two modes over a tenth of a mode's range before a hop | 0 of 12 | 3 of 12, all at the edge of their windows | 3 of 12 | 4 of 12 |
 | over a twentieth | 0 of 12 | 3 of 12, all at the edge of their windows | 12 of 12; half by 2.3 h (left alone: 0.5 h) | 12 of 12; half by 2.1 h (left alone: 0.4 h) |
 | no second mode before a hop: out of the blue | 12 of 12; half by 0.5 h (left alone: 0.5 h); nothing moved | 12 of 12; half by 0.6 h (left alone: 0.6 h); nothing moved | 12 of 12; half by 0.5 h (left alone: 0.5 h); nothing moved | 12 of 12; half by 0.5 h (left alone: 0.5 h); nothing moved |
 | the signal five times as noisy | 0 of 12 | 3 of 12, all at the edge of their windows | 0 of 12 | 0 of 12 |
 | twelve times (as noisy as Sirius's: 4 % a reading) | 2 of 60, both at the edge of their windows | (not run) | (not run) | (not run) |
-| a reading every 2 s (not 0.5 s) | 0 of 12 | 2 of 12, 1 at the edge of its window | 0 of 12 | 4 of 12 |
+| a reading every 2 s (not 0.5 s) | 0 of 12 | 3 of 12, 1 at the edge of its window | 0 of 12 | 5 of 12 |
 <!-- /trials:vary -->
 
 What these say. The ramps and the short way do not rest on the model being a good likeness: with a
@@ -2867,7 +2867,7 @@ twentieth, all of those do, later than left alone (half of them by 2.1 to 2.3 h,
 SHG signal is read ten times a second; its fringes twice, and its current then goes 0.004 mA a reading,
 its first probe as likely the wrong way as the right one once the drift has turned round: a zone as
 narrow as that probe is passed before it is found. A signal five times as noisy, or a wavemeter that
-reads every 2 s, costs up to 4 of those in 12. How wide that zone is on the lab's lasers, and how soon
+reads every 2 s, costs up to 5 of those in 12. How wide that zone is on the lab's lasers, and how soon
 their fringes show it, is the first thing to measure (*Kept off the edge of its mode*). A laser kept by
 its SHG signal, as by hand, is kept through all of that: its steps go on until its signal tells, however
 noisy that is. The two in 60 lost with a signal as noisy as Sirius's had their mode walk out of their
