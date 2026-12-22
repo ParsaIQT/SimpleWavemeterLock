@@ -11,7 +11,10 @@ setpoint, faster and faster. For WATCH_N readings after it is engaged, a lock
 watches for that: the error, of one sign all the while, grown gradually (no
 jump: that is a hop) from its smallest by AWAY_MIN, and by as much as it was
 then (up to AWAY_MAX), while the offset moved the way the gains would bring it
-back. The first time, it goes back to where the error was smallest and
+back, and in proportion to that move (AWAY_R2): the offset's doing. (A laser on
+two modes is read now here, now there: its error grows whatever the offset does.
+The 739 nm one, its gains right, had them reversed for that on 4 December.)
+The first time, it goes back to where the error was smallest and
 reverses its gains (a laser whose frequency falls as the offset rises, or
 negative gains where it rises: a channel's settings stay with the channel); a
 second time, the laser does not follow the offset either way as the wavemeter
@@ -47,7 +50,8 @@ class Lock:
     WATCH_N = 100      # readings after engaging (or reversing its gains) it is watched for running away
     AWAY_MIN = 30.0    # MHz: running away, the error grown by at least this from its smallest...
     AWAY_MAX = 300.0   # ...and by as much as it was then, up to this,
-    AWAY_N = 3         # ...over this many readings at least
+    AWAY_N = 4         # ...over this many readings at least...
+    AWAY_R2 = 0.95     # ...in proportion to the offset's moves (the square of the two's correlation, at least)
 
     def __init__(self, params: LockParams | None = None):
         self.p = params or LockParams()
@@ -126,14 +130,16 @@ class Lock:
         size, sign = abs(err_mhz), math.copysign(1.0, err_mhz)
         run = self._run
         if run is None or run["sign"] != sign or size < run["small"]:  # (a run of one sign from its smallest)
-            self._run = {"sign": sign, "small": size, "u": self.u, "n": 0, "jump": 0.0, "last": size}
+            self._run = {"sign": sign, "small": size, "u": self.u, "n": 0, "jump": 0.0, "last": size,
+                         "all": [(self.u, size)]}
             return None
         run["n"] += 1
+        run["all"].append((self.u, size))
         run["jump"], run["last"] = max(run["jump"], size - run["last"]), size
         grown, gain = size - run["small"], self.p.ki or self.p.kp
         push = -math.copysign(1.0, gain) * sign  # the way the gains move the offset, for an error of this sign
         if (not gain or run["n"] < self.AWAY_N or grown < max(self.AWAY_MIN, min(run["small"], self.AWAY_MAX))
-                or run["jump"] > 0.6 * grown or (self.u - run["u"]) * push <= 0):
+                or run["jump"] > 0.6 * grown or (self.u - run["u"]) * push <= 0 or not self._along(run["all"])):
             return None
         back, moved = run["u"], self.u - run["u"]
         seen = f"{sign * grown:+.0f} MHz further from the setpoint as the offset moved {moved:+.3f}"
@@ -151,3 +157,11 @@ class Lock:
                            f"offset as the wavemeter sees it (the right laser, the right channel?); put back to "
                            f"{back:.3f}, its gains as they were")
         return back
+
+    def _along(self, seen: list) -> bool:
+        """Did the error grow in proportion to the offset's moves (seen: [(offset, size of the error), ...])?"""
+        n = len(seen)
+        mu, me = sum(u for u, _ in seen) / n, sum(e for _, e in seen) / n
+        uu, ee = sum((u - mu) ** 2 for u, _ in seen), sum((e - me) ** 2 for _, e in seen)
+        ue = sum((u - mu) * (e - me) for u, e in seen)
+        return ue * ue >= self.AWAY_R2 * uu * ee

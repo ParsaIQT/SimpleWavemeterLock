@@ -51,7 +51,11 @@ class FakeDLCPro:
     feedforward from the piezo (feedforward-factor mA/V times the scan offset less its config's
     "ff_from", 0 V unless given, when enabled; "ff_from" None: nothing, as a DL pro moved by its
     scan's offset, its scan off, has it: its feedforward follows the scan alone), plus a fixed bias
-    (its config's "act_offset", mA): set and measured current differ, as they do.
+    (its config's "act_offset", mA): set and measured current differ, as they do. With "ff_sets" in its
+    config the feedforward moves the set current itself instead (current-set is rewritten by factor
+    times the volts its piezo's set value moved, up to current-clip) and adds nothing on top: a set
+    current written is the current it runs at, until the piezo moves; switched off, nothing steps. So
+    the lab's 739 nm TA-SHG pro has it, its scan off.
 
     Its scan generator drives the piezo (scan:output-channel 50), or with "scan_out" in its config
     something else: 51 the current. The scan's offset is then that output's set value (the current,
@@ -114,6 +118,7 @@ class FakeDLCPro:
         self.bias = {n: float(d.get("act_offset", 0.0)) for n, d in lasers.items()}
         self.external = {}  # laser -> () -> (V, mA) added to its piezo and current from outside
         self.ff_from = {n: d.get("ff_from", 0.0) for n, d in lasers.items()}  # V (None: it adds nothing at rest)
+        self.ff_sets = {n: bool(d.get("ff_sets", False)) for n, d in lasers.items()}  # it moves the set current itself
         self.sets = 0
         self.log = []  # every accepted write: (parameter, value); every command: (name, args)
         self._drove = {}  # laser -> (piezo, current) when its scan was last switched to another output
@@ -164,9 +169,16 @@ class FakeDLCPro:
         p, d = f"laser{n}:", self.params
         i = self.current(n) + d[p + "dl:cc:current-offset"] + self.bias.get(n, 0.0)
         ref = self.ff_from.get(n, 0.0)
-        if d[p + "dl:cc:feedforward-enabled"] and ref is not None:
+        if d[p + "dl:cc:feedforward-enabled"] and ref is not None and not self.ff_sets.get(n):
             i += d[p + "dl:cc:feedforward-factor"] * (self.offset(n) - ref)
         return i
+
+    def _ff_moves(self, n: int, volts: float):
+        """Its piezo's set value moved by `volts`: its feedforward (ff_sets) moves its set current with it."""
+        p, d = f"laser{n}:", self.params
+        if self.ff_sets.get(n) and d[p + "dl:cc:feedforward-enabled"]:
+            name = p + self.drives(n)[1]
+            d[name] = min(max(d[name] + d[p + "dl:cc:feedforward-factor"] * volts, 0.0), d[p + "dl:cc:current-clip"])
 
     def temp_act(self, n: int) -> float:
         """°C: its temperature as measured, settling towards the set one."""
@@ -309,6 +321,8 @@ class FakeDLCPro:
                         return "Error: -21 out of range"
                     if n not in self._temp:
                         self._was_temp[n] = old
+                if rest == self.drives(n)[0]:
+                    self._ff_moves(n, new - old)
             self.params[name] = new
             hook = self.on_set.get(name)
             if hook is not None:

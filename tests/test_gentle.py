@@ -1,9 +1,11 @@
-"""The recovery as it comes (HopParams.probe off): gently. A laser back on its right mode, single-mode and on target
-is left as it is: its current is not parked at the top end of its mode, its margins are not tested by stepping its
-current, an SHG peak that one sweep reads low is not trimmed for, and an SHG cavity locked with most of the
-optimum's signal is handed back. The piezo is walked onto the target in moves that get smaller towards the end. A
-reset goes back to the current it ran at where it was last on target, as its piezo does. And a keeping probes no
-further than its laser has taught it. With probe, all is as it was (test_modehop.py runs so)."""
+"""The recovery as it comes (HopParams.probe off): as by hand, and gently. The current goes up, and slowly down onto
+the laser's right mode from above; it is left at the highest current at which it is on that with a clean SHG sweep: a
+mode's low end is the one that costs the laser. Its margins are not tested by stepping its current, an SHG peak that one
+sweep reads low is not trimmed for, and an SHG cavity locked with most of the optimum's signal is handed back. The piezo
+is walked onto the target in moves that get smaller towards the end. And a keeping probes no further than its laser has
+taught it. With probe, all is as it was (test_modehop.py runs so)."""
+import copy
+
 import pytest
 
 from test_modehop import (HopParams, I0, V0, Bench, check_safety, hopped_laser, optimum, recover, stuck_bench)
@@ -20,26 +22,42 @@ def gently(p: HopParams, **more) -> HopParams:
     return HopParams.from_dict({**p.to_dict(), "probe": False, **more})
 
 
+def comes_on_at(laser, v: float, top: float = I0 + 3.0) -> float:
+    """The measured current at which it is on its right mode (0) alone, its current coming slowly down from `top` with
+    its piezo at v: the highest at which it is, that way."""
+    las, i = copy.deepcopy(laser), top
+    for i in (top - 0.005 * k for k in range(1000)):
+        a = las.lase(v, i)
+        if las.m == 0 and abs(a) <= las.zone(a)[0]:
+            return i
+    raise AssertionError("it never is")
+
+
 def test_as_it_comes_its_modes_edges_are_not_looked_for():
     assert modehop.HopParams().probe is False and modehop.HopParams().keep_probe == 0.0
     assert modehop.HopParams.from_dict({"enabled": True, "margin": 0.5}).probe is False  # (settings kept from before)
 
 
-def test_back_on_its_right_mode_by_a_reset_it_is_left_there_not_parked_at_the_top_end_of_its_mode():
-    """The reset lands it on its right mode, its SHG peak as the optimum's: relocked there. With probe, as before, its
-    current went on up to where its SHG peak fell (here the top of its window, 0.7 mA further)."""
+def test_a_reset_comes_down_from_above_and_stops_at_the_highest_clean_current_of_its_mode():
+    """As by hand, its SHG scan watched: up 3 mA, down a mA at a time, then slowly, a look at its SHG sweep at each step
+    where it is on its right mode. The first that is clean is the top end of the mode: there it stays, two steps in, and
+    goes no lower; its other edge is not looked for."""
     b, lock = stuck_bench()
-    b, rec, r = recover(b.laser, b.target, gently(optimum(b, kv=400.0, i_window=0.7)), cavity=True, bench=b)
+    p = gently(optimum(b, kv=400.0, i_window=0.7))
+    b, rec, r = recover(b.laser, b.target, p, cavity=True, bench=b)
     assert r.state == "done", r.error
     assert b.laser.m == 0 and lock.locked() and abs(b.off_mhz()) < 1 and b.single_mode()
-    assert rec.resets_done == 1 and rec.tries == 0 and rec.topped is None
-    assert b.act == pytest.approx(I0, abs=1e-6)  # (where the reset left it: the optimum's current)
-    assert r.result.summary.startswith("relocked, back on its right mode by a reset (the piezo to 70.00 V, the current "
-                                       "up 3 mA and down to 150.00 mA), the piezo 70.00 → "), r.result.summary
-    assert not any("parked the current high" in n or "top end" in n for n in rec.notes)
-    assert max(b.writes(CURRENT)) == pytest.approx(I0 + 3.0)  # (the reset's own way up, nothing else above nominal)
-    after = b.writes(CURRENT)[b.writes(CURRENT).index(max(b.writes(CURRENT))):]
-    assert min(after) == pytest.approx(I0, abs=1e-6)  # (down to nominal, and no further)
+    assert rec.resets_done == 1 and rec.tries == 0
+    w = b.writes(CURRENT)
+    down = w[w.index(max(w)):]
+    assert max(w) == pytest.approx(I0 + 3.0) and down == sorted(down, reverse=True)
+    caught = r.result.record["reset"][0]["points"][-1][0]
+    top = comes_on_at(b.laser, V0)
+    assert top - 1.5 * p.step < caught <= top + 1e-6  # (at the first step on it: its SHG peak as it should be there)
+    assert b.act == pytest.approx(caught - Recenter.GO_IN * p.step, abs=1e-3) and min(down) == pytest.approx(b.I)
+    assert r.result.summary.startswith(f"relocked, back on its right mode by a reset (the piezo to 70.00 V, the "
+                                       f"current up 3 mA and down to {b.act:.2f} mA), the piezo 70.00 → "), \
+        r.result.summary
 
 
 QUALITY = Recenter.quality
@@ -69,13 +87,13 @@ def test_a_peak_one_sweep_reads_low_is_not_trimmed_for_its_sweep_single_mode(mon
     hundred trims in three days), walking it off its mode. Now a sweep that looks single-mode (the laser's
     single-mode look known) is taken at its word: nothing is trimmed, and it is relocked where the reset left it.
     With probe, as before: trimmed for, or caught again."""
-    b, lock = stuck_bench(ff=-0.145)
+    b, lock = stuck_bench()
     b, rec, r = recover(b.laser, b.target, optimum(b, kv=400.0, i_window=0.7), cavity=True, bench=b)
     look = {k: r.result.learned[k] for k in ("shg_area", "shg_side", "shg_n")}  # (a recovery of it learns its look)
     assert look["shg_area"] > 0
     for probe in (False, True):
-        b, lock = stuck_bench(ff=-0.145)
-        p = gently(optimum(b, kv=400.0, i_window=0.7, opt_v=V0 - 2.4, **look), probe=probe)
+        b, lock = stuck_bench()
+        p = gently(optimum(b, kv=400.0, i_window=0.7, opt_v=V0 - (2.4 if probe else 0.2), **look), probe=probe)
         low_reads(monkeypatch)
         b, rec, r = recover(b.laser, b.target, p, cavity=True, bench=b)
         chased = (any("its SHG peak back up" in n or "would not come back" in n or "caught again" in n
@@ -88,7 +106,7 @@ def test_a_peak_one_sweep_reads_low_is_not_trimmed_for_its_sweep_single_mode(mon
         assert rec.resets_done == 1 and not chased, rec.notes
         w = b.writes(CURRENT)
         top = w.index(max(w))
-        assert w[top:] == sorted(w[top:], reverse=True)  # (the reset's way down the last of its current: not trimmed)
+        assert w[top:] == sorted(w[top:], reverse=True)  # (the way down onto its mode the last of it: not trimmed)
 
 
 def test_its_shg_cavity_locked_with_most_of_the_optimums_signal_is_handed_back_not_caught_again():
@@ -113,24 +131,52 @@ def test_its_shg_cavity_locked_with_most_of_the_optimums_signal_is_handed_back_n
     assert not any("handed back as it is" in n for n in rec.notes)
 
 
-def test_the_reset_goes_back_to_the_current_it_ran_at_where_it_was_last_on_target():
-    """Its optimum was taken at 150.00 mA; it ran on target 0.2 mA below of late (its keepings, its trims, moved
-    it). The reset comes down to that, at the piezo voltage it ran at there: where its mode was; not to the optimum's
-    current at that piezo voltage (on Sirius, 0.3 mA off its mode's best: its SHG peak 0.69 of the optimum's)."""
-    b, lock = stuck_bench()
-    p = gently(optimum(b, kv=400.0, i_window=0.7, shg_lock=b.shg_usual))
+def from_where_it_ran(b, p, ref):
+    """A recovery of b as an engine makes it that has seen it on target of late: its piezo, its current (ref) there."""
     i_lo, i_hi, i_top = p.i_nom - p.i_below, p.i_nom + p.i_window, p.i_nom + p.jump_max
-    rec = Recenter(p, b.I, b.V, i_lo, i_hi, V0 - 25, V0 + 25, cavity=True, i_top=i_top, ref=(V0, I0 - 0.2))
+    rec = Recenter(p, b.I, b.V, i_lo, i_hi, V0 - 25, V0 + 25, cavity=p.cavity, i_top=i_top, ref=ref)
     r = b.run(rec)
     check_safety(b, i_lo, i_top, p)
-    reset = r.result.record["reset"][0]
-    assert reset["v"] == pytest.approx(V0) and reset["points"][-1][0] == pytest.approx(I0 - 0.2, abs=1e-6)
-    assert reset["points"][0][0] == pytest.approx(I0 - 0.2 + 2.0, abs=1e-6)  # (3 mA above it, down a mA at a time)
+    return rec, r
 
 
-def test_the_piezo_is_walked_onto_the_target_in_moves_that_get_smaller_towards_the_end():
+def test_a_reset_begins_above_the_higher_of_its_optimum_and_the_current_it_ran_at():
+    """22 December: its current had sunk 0.25 mA overnight (its DLC pro's feedforward, the lock moving its piezo), off
+    the low end of its mode. The reset went back to the current it had run at last, the sunken one, and lost it again.
+    Now: down from above the optimum's, or from above where it ran, whichever is higher, until its SHG sweep is clean
+    on its right mode."""
+    b, lock = stuck_bench()
+    p = gently(optimum(b, kv=400.0, i_window=0.7, shg_lock=b.shg_usual))
+    rec, r = from_where_it_ran(b, p, (V0, I0 - 0.25))  # (where it ran last: too low)
+    points = r.result.record["reset"][0]["points"]
+    top = comes_on_at(b.laser, V0)
+    assert r.state == "done" and rec.resets_done == 1 and max(b.writes(CURRENT)) == pytest.approx(I0 + 3.0)
+    assert top - 0.15 < points[-1][0] <= top + 1e-6 and b.act > I0  # (not down to where it ran)
+
+    b, lock = stuck_bench()
+    p = gently(optimum(b, kv=400.0, i_window=1.2, shg_lock=b.shg_usual, opt_i=I0 - 0.6, i_nom=I0))  # (an old optimum)
+    rec, r = from_where_it_ran(b, p, (V0, I0))
+    points = r.result.record["reset"][0]["points"]
+    assert r.state == "done" and rec.resets_done == 1 and max(b.writes(CURRENT)) == pytest.approx(I0 + 3.0)
+    assert top - 0.15 < points[-1][0] <= top + 1e-6 and b.act > I0
+
+
+def test_a_reset_that_does_not_come_onto_its_mode_goes_no_further_down_than_a_little_below_where_it_ran():
+    """Its low end is the one that costs the laser: at most LOWER under the lower of its optimum and where it ran."""
+    b, lock = stuck_bench()
+    p = gently(optimum(b, kv=400.0, i_window=0.7, shg_lock=b.shg_usual, catch_tries=1, pc_try=0.0, reset_tries=2))
+    b.laser.nudge(+3.0)  # (its chip's modes moved: its right mode is nowhere near there now)
+    rec, r = from_where_it_ran(b, p, (V0, I0 - 0.1))
+    resets = r.result.record["reset"] if r.result is not None else rec.record["reset"]
+    assert resets and not resets[0]["on"]
+    for one in resets:
+        assert min(i for i, *_ in one["points"]) >= I0 - 0.1 - Recenter.LOWER - 1e-6
+
+
+def test_the_piezo_is_walked_onto_the_target_in_moves_that_get_smaller_towards_the_end(monkeypatch):
     """As by hand: far from the target, moves of two walk steps; then a part of what is left each time, and the last
     of it whole. With probe, a walk step each."""
+    monkeypatch.setattr(Recenter, "REPARKS", 0)  # (the walk alone)
     b, lock = stuck_bench(ff=-0.145)
     p = gently(optimum(b, kv=400.0, i_window=0.7, opt_v=V0 - 2.4))
     b, rec, r = recover(b.laser, b.target, p, cavity=True, bench=b)

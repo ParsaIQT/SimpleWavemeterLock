@@ -34,6 +34,7 @@ import math
 import statistics
 
 from . import cavity
+from . import feedforward
 from . import modehop as mh
 from .dlcpro import (IO_VALUE, OUT_CC, SCAN_OFFSET, SCAN_OUT, SHG_INTRA, DecopError, drives, float_arrays, lock_points,
                      output_name, signal_name)
@@ -343,10 +344,10 @@ class CavitySteps:
             return True
         ok, text = self.judge(s)
         self.keep_sweep(s, "operating point")
-        if ok is None:
+        if ok is None and not self.sweep_tells:
             self.note(f"SHG cavity: {text}: carrying on without")
             return True
-        if not ok:
+        if not ok:  # (or flat, where its sweep has shown resonances)
             self.note(f"at {self.mA(self.I):.2f} mA, SHG cavity: {text}")
             return False
         self.adopt(s, text)
@@ -366,7 +367,9 @@ class CavitySteps:
         1 - catch_min of the optimum's):
         if not, the master is not single-mode, whatever its sweep looked like (self.doubt),
         unless trimming the current for that has not brought it up already (then it is handed back all the
-        same, and says so). The catch learns how its sweep's peak compares with the signal locked."""
+        same, and says so). Its light gone while its current was eased (its signal less than half of what it locked at,
+        and no more once the current is back): it is not locked. The catch learns how its sweep's peak compares with the
+        signal locked."""
         s = self.last_sweep
         yield from self.ask(f"Lock the SHG cavity ({self.mode_text or 'its mode was not checked'})")
         self.stage = "locking the SHG cavity"
@@ -395,7 +398,15 @@ class CavitySteps:
             self.doubt = True
             return False
         if not usual or top < (1 - self.DIP) * usual:  # (at the top of its mode it dips, a hop next: off the top)
-            top = yield from self.ease_down(top)
+            was, top = top, (yield from self.ease_down(top))
+            if top < 0.5 * was:
+                self.relock_trouble = (f"the SHG cavity locked ({was:.3f} V), and its light went as the current was "
+                                       f"eased off the top of its mode ({top:.3f} V, the current back where it was"
+                                       + (f"; {self.e / 1e3:+.2f} GHz from the target" if math.isfinite(self.e) else
+                                          "; the wavemeter reads nothing of it") + ")")
+                self.note(self.relock_trouble)
+                self.doubt = True
+                return False
         floor = s.floor if catch and s is not None and s.seen else 0.0
         least = self.p.catch_min if catch else cavity.AREA_MIN
         share = (top - floor) / (usual - floor) if usual > floor and top else 1.0
@@ -443,6 +454,8 @@ class CavitySteps:
         """Lock the SHG cavity, then the cavity lock: True when locked where it belongs."""
         if self.shg and not (yield from self.lock_shg()):
             return False
+        if self.shg and not self.cavity and not (yield from self.still_on()):
+            return False
         if self.cavity:
             relock = self.relock_lockpoint if self.relock_mode == "lockpoint" else self.relock_plain
             if not (yield from relock()):
@@ -450,6 +463,20 @@ class CavitySteps:
                 return False
         yield from self.tidy()
         return True
+
+    def still_on(self):
+        """Its SHG cavity locked, and nothing more to lock: is it still on the mode it was brought to, near its target
+        (its wavemeter lock brings back what easing its current moved it by)? It may have hopped meanwhile."""
+        far = max(2 * self.p.off_target(), 2 * mh.HOP_MIN)
+        e = yield from self.steady()
+        if math.isfinite(e) and abs(e) <= far:
+            return True
+        self.relock_trouble = ("its SHG cavity locked, but " + (f"it is {e / 1e3:+.2f} GHz from the target" if
+                                                                math.isfinite(e) else "the wavemeter reads nothing of "
+                                                                "it") + ": it hopped meanwhile")
+        self.note(self.relock_trouble)
+        self.doubt = True
+        return False
 
     def relock_plain(self):
         """Re-enable the lock, set to lock without a lockpoint (else it locks only at a selected one):
@@ -901,11 +928,12 @@ class CavitySteps:
 
 
 # ------------------------------------------------------------ setup check
-def setup_report(client, laser: int, hop, lp, model=None) -> list:
+def setup_report(client, laser: int, hop, lp, model=None, taken: float = 0.0) -> list:
     """Everything a recovery would use on this laser, read (only reads) from its controller, and
     what looks wrong: [(level, text)], level 'head', 'ok', 'info', 'warn' or 'error'.
     client: a DLCPro; hop: HopParams; lp: the wavemeter lock's LockParams; model: its laser's model as its
-    channel keeps it (Channel.model_dict), if it has one."""
+    channel keeps it (Channel.model_dict), if it has one; taken: its feedforward's factor (mA/V), if this program has
+    switched that off for now (feedforward.py)."""
     out = []
 
     def add(level, text):
@@ -951,14 +979,31 @@ def setup_report(client, laser: int, hop, lp, model=None) -> list:
         + f", limit (current-clip, on the set current) {fmt(clip, ' mA')}")
     ff, factor = g["dl:cc:feedforward-enabled"], g["dl:cc:feedforward-factor"]
     add("info", f"current offset {fmt(g['dl:cc:current-offset'], ' mA')}; feedforward from the piezo "
-                + (f"on, {factor:+.4f} mA/V" if ff and _num(factor) else fmt(ff)))
+                + (f"on, {factor:+.4f} mA/V" if ff and _num(factor) else
+                   f"off for now, switched off by this program ({taken:+.4f} mA/V)" if taken else fmt(ff)))
     seen = bool(hop.ff_set) and _num(factor) and abs(hop.ff_set - factor) < 1e-9  # (what its recoveries saw it do)
+    adds = off is not None and abs(off) > feedforward.ADDS and not taken and not (  # (what is between them may be what
+        _num(factor) and hop.ff_sets == factor)  # it adds, unless it is known to move the set current)
+    moves = "a recovery moves its piezo" if hop.cavity else ("the wavemeter lock holds the laser, or a recovery moves "
+                                                             "its piezo")
     if ff and _num(factor) and factor and seen and not hop.ff_act:
         add("info", f"its recoveries saw that the feedforward adds nothing as the piezo moves (the scan's offset moves "
-                    f"it, its scan off: the feedforward follows the scan alone): they reckon the current as it is, "
-                    f"and move it along themselves as they tune the piezo, {factor:+.4f} mA/V, as the feedforward is "
-                    f"meant to")
+                    f"it, its scan off: the feedforward follows the scan alone): it is left on, they reckon the "
+                    f"current as it is, and move it along themselves as they tune the piezo, {factor:+.4f} mA/V, as "
+                    f"the feedforward is meant to")
+    elif (ff or taken) and _num(factor) and factor and not adds:
+        add("info", f"while {moves}, this program switches the feedforward off, the current left where it runs, and on "
+                    f"again when it lets go: it moves the current along itself, {factor:+.4f} mA/V, where it tunes the "
+                    f"laser to another frequency (onto its target, to a new setpoint), and leaves it alone where it "
+                    f"holds it: what the piezo makes up for there is the cavity's length drifting, and the feedforward "
+                    f"would take the current out of the mode with it"
+                    + ("" if seen or not hop.cavity else ". (Not in its next recovery yet: that sees first what the "
+                                                         "feedforward does)"))
     elif ff and _num(factor) and factor:
+        add("warn", f"the measured current is {off:+.2f} mA from the set one, which may be what the feedforward adds "
+                    f"to it: switched off, the current would step by that. So while {moves}, it is switched off only "
+                    f"if a nudge of the piezo shows that it moves the set current itself; else it is left on, and the "
+                    f"current goes with the piezo")
         add("info", f"with the feedforward, the piezo moves the current too: up to ±{abs(factor) * hop.v_window:.2f} "
                     f"mA over the ±{hop.v_window:g} V a recovery may move it. A recovery keeps the measured current "
                     "within its window, and above where it stopped lasing, wherever the piezo goes (the current set "
@@ -967,8 +1012,8 @@ def setup_report(client, laser: int, hop, lp, model=None) -> list:
                     "good, then back two steps), again whenever it has come down 0.3 mA"
                     + ("" if seen else ". Whether it does, a recovery's first piezo move shows (on a DL pro whose "
                                        "piezo the scan's offset moves, its scan off, it adds nothing)"))
-    if ff and _num(factor) and factor and not hop.cavity:  # (locked to the wavemeter: engine.Follow)
-        if seen and hop.ff_act == factor:
+    if ff and _num(factor) and factor and not hop.cavity and (adds or (seen and not hop.ff_act)):  # (left on, as it may
+        if seen and hop.ff_act == factor:                                                    # be: engine.Follow)
             add("info", "the wavemeter lock leaves the current to the feedforward: it moves it as its factor says as "
                         "the piezo moves, as the lock tunes it to a new setpoint and as it holds it there alike")
         else:

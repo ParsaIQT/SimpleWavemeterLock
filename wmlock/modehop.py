@@ -195,9 +195,11 @@ class HopParams:
     #                           (V; 0: not)
     walk_step: float = 0.5    # V: the piezo's steps while walking, the mode looked at after each
     reset_up: float = 3.0     # catch: after a hop, first a reset, as by hand: the piezo to where it was last on
-    #                           target (else the optimum's), the current to nominal (the optimum's), then this many
-    #                           mA up (0: no reset), down a mA at a time to...
-    reset_slow: float = 1.0   # ...this many mA above nominal, then on down step mA at a time to nominal;
+    #                           target (else the optimum's), the current this many mA (0: no reset) above nominal (the
+    #                           optimum's, or where it ran last if that was higher), down a mA at a time to...
+    reset_slow: float = 1.0   # ...this many mA above nominal, then on down step mA at a time until it is on its right
+    #                           mode with a clean SHG sweep, and left there (Recenter.by_hand; without one, or with
+    #                           probe: down to nominal);
     reset_tries: int = 2      # ...this many times, before the goes up and down
     ease_step: float = 0.001  # mA: a step easing the current off the top of its mode (its SHG signal locked dipping)
     upkeep: float = 0.0       # min: locked (a laser its DLC pro locks), now and then the top of its mode found and
@@ -208,11 +210,13 @@ class HopParams:
     #                           a laser that is locked and on target, by itself)...
     keep_dip: float = 0.02    # ...begun once the signal has dipped this much below what it is as it should be...
     keep_back: float = 0.05   # ...and taken this many mA further than where it is back up
-    probe: bool = False       # its mode's edges looked for on the way, as before December: the current parked at the
-    #                           top end of where its SHG peak is at its best, the margins checked by stepping the
-    #                           current either way, an SHG peak one sweep reads below catch_min trimmed for. Off (as
-    #                           it comes): on its right mode, single-mode and on target it is left as it is: a narrow
-    #                           mode hops if it is pushed about, and one sweep reads a peak's height to a third only
+    probe: bool = False       # its mode's edges looked for on the way, as before December: the current up from nominal
+    #                           to the top end of where its SHG peak is at its best, the margins checked by stepping
+    #                           the current either way, an SHG peak one sweep reads below catch_min trimmed for. Off
+    #                           (as it comes): with an SHG sweep its current is set as by hand, coming down onto its
+    #                           mode (Recenter.by_hand); on its right mode, single-mode and on target it is left as it
+    #                           is: a narrow mode hops if it is pushed about, and one sweep reads a peak's height to a
+    #                           third only
     step: float = 0.1         # mA between readings while mapping, and of a trim
     smooth: bool = False      # its sweeps ramped steadily, read on the way (Sweep: each reading with the current it
     #                           was read at, the ramp stopped the moment they are not as expected), every move in
@@ -254,11 +258,13 @@ class HopParams:
     lean: float = 0.0         # mA: left where it hopped from again within minutes (Stays), its current moved this
     #                           far along its mode, its piezo keeping it on target, found a place that held: what is
     #                           tried first the next time one does not (0: nothing yet, a step: Recenter.shift_off)
-    ff_set: float = 0.0       # mA/V: the feedforward factor at which its recoveries saw what the feedforward does
-    #                           (0: never)...
+    ff_set: float = 0.0       # mA/V: the feedforward factor at which its recoveries, or its lock, saw what the
+    #                           feedforward does (0: never; not seen while this program has it switched off)...
     ff_act: float = 0.0       # ...and what it does: mA/V the measured current moves as the scan offset moves the
     #                           piezo (0 on a DL pro whose piezo the scan's offset moves, its scan off: there the
     #                           feedforward follows the scan alone)
+    ff_sets: float = 0.0      # mA/V: the factor at which it was seen to move the set current itself, not to add to the
+    #                           measured one (feedforward.moves_set; 0: not looked at yet)
     # the optimum, as set by hand: taken when Relock is first clicked on it (or by Take the optimum now)
     opt_i: float = 0.0        # mA measured (0: not taken)
     opt_v: float = 0.0        # V: its piezo voltage
@@ -267,7 +273,7 @@ class HopParams:
 
     LEARNED = ("kv", "spacing", "peak_y", "lp_kind", "lp_code", "shg_area", "shg_side", "shg_n", "falc_sign",
                "falc_gain", "seed_ok", "trans_locked", "trans_zero", "shg_lock", "shg_ratio", "ff_set", "ff_act",
-               "keep_probe", "lean")
+               "ff_sets", "keep_probe", "lean")
     OPTIMUM = ("opt_i", "opt_v", "opt_shg", "opt_t")
 
     @classmethod
@@ -280,6 +286,8 @@ class HopParams:
                     setattr(out, f.name, kind(d[f.name]))
                 except (TypeError, ValueError):
                     pass
+        if not 0.0 <= out.spacing <= SPACING_MOST:  # (a jump between its chip's modes, once learned as its spacing: a
+            out.spacing = 0.0                       # laser anywhere at all was then on its right mode)
         return out
 
     def to_dict(self) -> dict:
@@ -631,7 +639,10 @@ class Mode:
         return self.e_ref + self.slope * (i - self.i_ref)
 
 
-HOP_MIN = 150.0  # MHz: steps smaller than this are never taken for a hop
+HOP_MIN = 150.0  # MHz: steps smaller than this are never taken for a hop...
+HOP_MOST = 2000.0  # MHz: ...and steps bigger than this always, however far apart its modes are learned to be
+SPACING_MOST = 30e3  # MHz: no laser's external modes are further apart than this (a cavity of 5 mm): a jump beyond it
+#                      went to another of its chip's modes (thousands of GHz, some), and tells nothing of the spacing
 ROUGH_MIN = 20.0  # MHz: a reading off its mode's line by less than this is never taken for two modes
 
 
@@ -791,6 +802,8 @@ class Recenter(CavitySteps):
     PANICS = 3             # times it may stop lasing in one recovery
     PANIC_WAIT = 0.5       # s after a jump of the current, before asking the seed power whether it lases
     STOP_MARGIN = 0.5      # mA: stopped lasing at some current, it is kept this much above it from then on
+    SEED_SURE = 0.9        # its seed power this share of its usual at least: it lases, though its SHG sweep is flat and
+    #                        the wavemeter reads nothing of it (on more than one mode, on the way from one to the next)
     FAR_V = 5.0            # V: stopped lasing with the piezo this far from where it began, the piezo is to blame
     # the walk
     WALK_ROUNDS = 6        # starts afresh (after a hop on the way, say), at most
@@ -806,6 +819,7 @@ class Recenter(CavitySteps):
     EASE_MAX = 0.5         # mA: ...and no further down than this
     EASE_UNIT = 0.001      # mA: its steps with ease_step 0 (no easing after a relock; the upkeep still eases)
     EASE_WAIT = 0.05       # s after a step, for the SHG lock to follow
+    EASE_BACK = 5          # looks, half a second apart, for its SHG signal to be back once the current is put back
     # upkeep (locked: the top of its mode found, and backed off from)
     UP_STEP = 0.005        # mA: a step up towards the top of its mode, and back (small: its cavity lock follows it)...
     UP_MAX = 0.5           # mA: ...at most this far up (no dip by then: left where it was)
@@ -814,6 +828,14 @@ class Recenter(CavitySteps):
     CATCH_ROUNDS = 6       # caught afresh (after a hop on the way, say), at most...
     GOES = 6               # ...and this many times catch_tries goes up and down in all
     REPARK_EVERY = 4       # walking from a catch, the current parked high again every this many piezo steps
+    HIGHER = 5             # as by hand (by_hand): on its right mode already, its SHG sweep clean: the current up this
+    #                        many steps at a time until it is not, so that it comes down onto the top end of its mode
+    LOWER = 0.2            # mA: ...a reset comes down this far below where it ran at most: off the low end of its mode
+    #                        is the way not to go
+    FAR_PARK = 0.5         # V: ...and its piezo walked further than this from where its current was parked: parked
+    REPARKS = 2            # there again, this many times in a recovery at most...
+    NEAR_V = 2.0           # V: ...but not over the top end of its mode this close to where coming down did not catch
+    NEARLY = 0.1           # mA: it (its goes there); up this much at a time then (a step at least)
     RESETS = 3             # catch rounds that may begin with resets (reset_tries each)
     MEND_STEPS = 8         # current trims each way to bring the SHG peak back up, at most
     FAIR = 0.5             # its SHG sweep single-mode by its look, its peak this share of the optimum's at least: fair,
@@ -830,7 +852,7 @@ class Recenter(CavitySteps):
                  v_lo: float, v_hi: float, kv: float = 0.0, cavity: bool = False, quick: bool = True,
                  shg: bool | None = None, act_offset: float = 0.0, i_top: float | None = None,
                  i_clip: float = math.inf, ref=None, upkeep: bool = False, model=None, target: float = math.nan,
-                 keep: dict | None = None, policy=None, memory=None, stays=None):
+                 keep: dict | None = None, policy=None, memory=None, stays=None, ff: float = 0.0):
         """Currents are set currents (what is written); act_offset is the measured current minus
         the set current (with the piezo at `offset`), for showing them as measured, and for the
         nominal current, which is.
@@ -851,7 +873,8 @@ class Recenter(CavitySteps):
         is back up (keep), the locks left as they are. policy: learned for its model (learned.Policy: the method
         'learned'), memory: what its recoveries by that found on the laser itself (learned.Memory). stays: where its
         recoveries left it of late and how long it stayed there (Stays): where it did not hold, it is not left again
-        (shift_off)."""
+        (shift_off). ff: mA/V: the feedforward its DLC pro was set to, switched off by this program while it recovers
+        the laser and holds it (0: not: it is as the DLC pro has it: current_setup)."""
         self.p = p
         self.quick = quick
         self.I0, self.V0 = current, offset  # where the laser was when this began (where it lases, after a panic)
@@ -864,6 +887,7 @@ class Recenter(CavitySteps):
         self.ff = 0.0                       # mA/V: the feedforward moves the measured current this much per volt
         self.ff_said = 0.0                  # mA/V: its factor, as the DLC pro has it...
         self.ff_known = True                # ...and whether what it does has been seen (at the first piezo move)
+        self.ff_off = float(ff)             # mA/V: its factor, switched off meanwhile by this program (0: not)
         self.act_offset = act_offset
         self._nominal = p.i_nom - act_offset if p.i_nom else current  # as a set current, the piezo at V0
         self.parked = None                  # mA measured where the walk last parked the current high
@@ -881,8 +905,8 @@ class Recenter(CavitySteps):
         self.kv_model = False               # ...or its model's (at a current as measured: as set, the feedforward's
         #                                     part added)
         self.cavity = cavity
-        self.spacing = p.spacing
-        self.threshold = max(HOP_MIN, 0.4 * self.spacing) if self.spacing else 1000.0
+        self.spacing = p.spacing if 0.0 < p.spacing <= SPACING_MOST else 0.0
+        self.threshold = self.hop_size(self.spacing) if self.spacing else 1000.0
         self.noise = 3.0                    # MHz rms of a reading, until a map measures it
         self.slope = 0.0                    # MHz/mA within a mode, once mapped
         self.t = math.nan
@@ -925,6 +949,7 @@ class Recenter(CavitySteps):
         self._slopes = deque(maxlen=9)
         # the catch
         self.v_ref, self.i_ref = ref if ref is not None else (offset, current)  # the right mode on target there
+        self.ref_was = self.v_ref, self.i_ref  # (as it was told: on_target_at moves the one above)
         self.ref_given = ref is not None
         # the piezo voltage the reset and the catch go back to: where it was last on target as it should be, if that was
         # of late, else the optimum's. Its cavity drifts, the piezo making up for it (a relock walks it, its DLC pro's
@@ -976,6 +1001,9 @@ class Recenter(CavitySteps):
         self.resets_done = 0                # resets (the catch, after a hop: piezo and current to nominal, ...)
         self.reset_rounds = 0               # ...catch rounds that began with them
         self.reset_hit = None               # (V, mA measured) where a reset brought it back onto its right mode
+        self.parked_v = math.nan            # V: the piezo where its current was parked last, as by hand (settle_top)
+        self.reparked = 0                   # ...times it was parked again, its piezo walked on from there
+        self.not_above = []                 # V: where its goes, from above, did not catch it (catch)
         CavitySteps.__init__(self, p.shg if shg is None else shg)
 
     # ---------------------------------------------------------------- helpers
@@ -1011,6 +1039,28 @@ class Recenter(CavitySteps):
     def nominal(self) -> float:
         """The nominal current as a set current, with the piezo where it is."""
         return self._nominal - self.ff * (self.V - self.V0)
+
+    def by_hand(self) -> bool:
+        """Is its current set as by hand (the catch)? From above, slowly down onto its right mode, and left at the
+        highest current at which it is on that with a clean SHG sweep. Off the low end of its mode a laser jumps far
+        away, or stops lasing, at once, and has to be brought up and down again; off the top end its SHG peak falls and
+        a second and third come up first, and little is lost. With its SHG sweep to go by, and without probe."""
+        return self.method == "catch" and bool(self.shg_ok) and not self.p.probe
+
+    def set_for(self, a: float) -> float:
+        """The set current that measures a (mA), with the piezo where it is."""
+        return a - self.act_offset - self.ff * (self.V - self.V0)
+
+    def ran_at(self, v: float) -> tuple:
+        """(highest, lowest) current, mA measured, it has run at on its right mode, on target, with the piezo at v:
+        where it was last (ref, if that was of late), and at its optimum (else its nominal current); where it began, if
+        neither is known. Both: its current may have sunk since its optimum was taken (its feedforward moving it as its
+        lock makes up for a drift), or its mode moved."""
+        p = self.p
+        at = [self.mA(self.i_ref, v)] if self.ref_given else []
+        at += [p.opt_i] if p.optimum else [p.i_nom] if p.i_nom else []
+        at = at or [self.mA(self.I0, self.V0)]
+        return max(at), min(at)
 
     def allowed(self, v: float):
         """(lowest, highest) set current any write may have with the piezo at v: the window (up to i_top), or as far
@@ -1171,6 +1221,16 @@ class Recenter(CavitySteps):
         set is meant to follow) is not left behind."""
         return self.ff_said - self.ff if self.ff_known else 0.0
 
+    @property
+    def ff_drift(self) -> float:
+        """mA/V: what a place on its mode moves by as the piezo moves at one and the same frequency, making up for a
+        drift of its cavity (or for its current moved): with its feedforward switched off by this program, nothing:
+        which currents its mode holds over goes with the laser's frequency, not with the piezo that keeps it there (the
+        739 nm master's holds from 70.36 to 70.69 mA on target, whatever its piezo's voltage was in two months; its
+        feedforward took it 0.25 mA down as its lock made up for a night's drift, off the low end). Else as
+        ff_soft (its lock moves its current along so)."""
+        return 0.0 if self.ff_off else self.ff_soft
+
     def current_now(self):
         """The measured current (mA), once it has stopped changing (ARRIVE_S at most); None if it cannot be read."""
         last = None
@@ -1305,15 +1365,23 @@ class Recenter(CavitySteps):
         self.lasing = self.lases(self.seed)
         return self.lasing
 
+    def seed_full(self) -> bool:
+        """Is its seed power, as read last, what it usually is (SEED_SURE of it at least)?"""
+        return bool(self.seed_name) and self.seed_usual > 0 and self.seed >= self.SEED_SURE * self.seed_usual
+
     def tells_lasing(self) -> bool:
         """Can it tell whether the laser lases (by its seed power, or its SHG sweep)?"""
         return bool(self.seed_name) or bool(self.shg_ok)
 
-    def alive(self):
+    def alive(self, seen: bool = False):
         """Does it lase? With its SHG cavity scanned (and its TA on), by the sweep: resonances, or flat
         (not lasing, a laser sends broadband light, which a seed photodiode takes for lasing and no
         cavity resonates with); else, or if a flat sweep may be its scan's doing, by the seed power.
-        True, False, or None (no telling)."""
+        True, False, or None (no telling). Its sweep flat and the wavemeter reading nothing of it, but its seed power as
+        usual (seed_full): None. Between two of its modes a laser runs on both for a while, or on many: its light is all
+        there, and nothing narrow in it; a step further it is on one again (the 739 nm master was said not to lase 11
+        times in two months so, its seed power 0.97 of its usual at least each time; the last left it 2 mA high, off
+        its mode, unlocked). seen: False then: seen it must be (a whole go showed nothing of it: dark_still)."""
         if self.shg_ok and self.shg_scanning:
             on, emits = yield Get((TA_ON, TA_EMISSION))
             if on is not False and emits is not False:
@@ -1323,6 +1391,8 @@ class Recenter(CavitySteps):
                     return True
                 if m is not None and self.flat_is_dark():
                     self.lasing = bool((yield from self.read_through()))
+                    if not self.lasing and not seen and self.seed_full():
+                        self.lasing = None
                     return self.lasing
         return (yield from self.lasing_now())
 
@@ -1348,8 +1418,8 @@ class Recenter(CavitySteps):
         """The SHG sweep is flat where it should not be: no narrow-band light reaches the SHG cavity. Its TA off:
         say so (Failed). The wavemeter reading it here, it lases, its light too broad for the SHG cavity (at the top
         of its mode, a second mode beginning, it can collapse into broadband light, as Sirius's did): said, and the
-        sweep goes for one that is not single-mode. Else the laser does not lase: NotLasing (a laser that does not
-        lase gives the wavemeter nothing to read)."""
+        sweep goes for one that is not single-mode; so too with its seed power as usual (seed_full: alive). Else the
+        laser does not lase: NotLasing (a laser that does not lase gives the wavemeter nothing to read)."""
         on, emits = yield Get((TA_ON, TA_EMISSION))
         if on is False or emits is False:
             raise Failed(f"its TA is off (no light reaches the SHG cavity): switch it on again (the laser was left at "
@@ -1359,8 +1429,24 @@ class Recenter(CavitySteps):
                       f"({self.e:+.0f} MHz from the target): it lases, its light too broad for the SHG cavity (a "
                       f"second mode beginning?)")
             return
+        if self.seed_full():
+            self.note(f"at {self.mA(self.I):.2f} mA the SHG sweep is flat and the wavemeter reads nothing of it, but "
+                      f"its seed power is as usual ({self.seed:.2f} mW): it lases, on more than one mode")
+            return
         self.note(f"at {self.mA(self.I):.2f} mA the SHG sweep is flat: it does not lase")
         raise self.stopped()
+
+    def dark_still(self, pts):
+        """At the end of a way down (pts: [mA measured, MHz or None, ...], in order), the wavemeter reading nothing of
+        it, though its seed power is as usual: between two modes, it would have been read again further on. Its SHG
+        sweep flat here too, it does not lase after all, its seed photodiode taking broadband light for lasing:
+        NotLasing, from where it was read last."""
+        if math.isfinite(self.e) or not self.seed_full() or (yield from self.alive(seen=True)) is not False:
+            return
+        last = next((x[0] for x in reversed(pts) if x[1] is not None), None)
+        self.note(f"nothing read of it down to {self.mA(self.I):.2f} mA, and its SHG sweep flat: it does not lase, "
+                  f"though its seed power is as usual ({self.seed:.2f} mW)")
+        raise NotLasing(None if last is None else self.set_for(last))
 
     def panic(self, why: str, where: float | None = None):
         """It does not lase. At once (nobody is asked): the cavity lock off (it would fight), the
@@ -1371,6 +1457,11 @@ class Recenter(CavitySteps):
         either; unless the piezo was more than FAR_V from where it began (the catch's try from the
         optimum's piezo voltage +- pc_try, say): its feedback fading there, not the current, so the
         piezo goes back first, the current still up, and no floor is kept (nor tried there again).
+        That floor never takes from it the currents it ran at (by_hand: LOWER below them at most):
+        its current sunk to where it stopped, it is to run where it did before, come to from above.
+        Its seed power not saying so (its SHG sweep and the wavemeter did), it is to be seen again by
+        those; and on the way down only STOP_MARGIN of the way with nothing seen of it means it
+        stopped (between two modes there is nothing to see for a step or two).
         Afterwards a failure leaves it where this leaves it, lasing, rather than where it began.
         Raises Failed if it does not lase even at nominal + jump_max (the current is put back),
         keeps stopping, lases only above the window, or its TA switched itself off (those three
@@ -1385,7 +1476,10 @@ class Recenter(CavitySteps):
             yield Set("dl:lock:lock-enabled", False, restore=False)
             self.unlocked = True
         self.home = None
+        seen = not self.seed_name or self.lases(self.seed) is not False  # (its seed does not say so: to be seen again)
         floor = None if where is None or away else where + self.STOP_MARGIN  # (away: the piezo's doing)
+        if floor is not None and self.by_hand():
+            floor = max(where, min(floor, self.set_for(self.ran_at(self.V)[0]) - self.LOWER))
         if away:
             self.dark_at.append(self.V)
         top = min(self.nominal + p.jump_max, self.i_top)
@@ -1400,14 +1494,15 @@ class Recenter(CavitySteps):
                 yield from self.hurry(self.move(current=max(min(self.nominal + up, top), self.I), read=False,
                                                 check=False, top=True))
                 yield Wait(self.PANIC_WAIT)
-                if (yield from self.alive()) is not False:  # (the SHG sweep shows resonances again, or the seed)
+                if (yield from self.alive(seen)) is not False:  # (the SHG sweep shows resonances again, or the seed)
                     break
             else:
                 raise Failed(f"not lasing even at {self.mA(self.I):.2f} mA ("
                              + (f"seed power {self.seed:.2f} mW" if self.seed_name and self.lasing is False and not
                                 self.shg_scanning else "the SHG sweep flat") + "): look at the laser")
-            self.note(f"lasing at {self.mA(self.I):.2f} mA, " + ("the SHG sweep shows it again" if self.shg_scanning
-                                                                  else f"seed power {self.seed:.2f} mW"))
+            self.note(f"lasing at {self.mA(self.I):.2f} mA, " + (
+                "the SHG sweep shows it again" if self.shg_scanning and self.lasing else
+                f"seed power {self.seed:.2f} mW"))
             if away:  # home, the current still high (where it lased with the piezo there), then down as ever
                 away = False
                 for vk in _steps(self.V, self.V0, 5.0):
@@ -1419,15 +1514,19 @@ class Recenter(CavitySteps):
                              f"look at the laser", keep=True)
             self.stage = "lasing again: current slowly back down"
             back = min(max(self.nominal, self.i_lo), self.i_hi)
-            stopped = None
+            stopped = dark = None
             for i in _steps(self.I, back, STEP_MAX) if self.I > back + 1e-9 else []:
                 if self.step_max < STEP_MAX:  # (steadily, in fine writes, at that rate; asked every STEP_MAX)
                     yield from self.sweep(current=i, rate=max(p.ramp, 0.01), check=False, top=True, rest=False)
                 else:
                     yield from self.move(current=i, read=False, check=False, top=True)
                     yield Wait(STEP_MAX / max(p.ramp, 0.01))
-                if (yield from self.alive()) is False:
-                    stopped = i
+                if (yield from self.alive(seen)) is not False:
+                    dark = None
+                    continue
+                dark = i if dark is None else dark
+                if not seen or dark - i >= self.STOP_MARGIN - 1e-9 or i <= back + 1e-9:
+                    stopped = dark
                     break
             if stopped is None:
                 break
@@ -1524,8 +1623,19 @@ class Recenter(CavitySteps):
         measured current): the window, and the floor kept above where it stopped lasing, follow the measured
         current, and no piezo move changes it by more than STEP_MAX at once. Unless it does not: on a DL pro whose
         piezo the scan's offset moves (its scan off), the feedforward follows the scan alone and adds nothing; so
-        what it does is seen at the first piezo move (check_ff), and kept (HopParams.ff_set, ff_act) for the next."""
+        what it does is seen at the first piezo move (check_ff), and kept (HopParams.ff_set, ff_act) for the next.
+        Switched off by this program for the time being (ff_off: the engine), the current is this program's alone to
+        move: it moves it along with the piezo, by the same factor, where the piezo tunes the laser to another
+        frequency (ff_soft: a mode's currents move with its frequency), and not where the piezo only makes up for
+        something else (place)."""
         on, factor = yield Get(("dl:cc:feedforward-enabled", "dl:cc:feedforward-factor"))
+        if self.ff_off and on is not True:
+            self.ff_said, self.ff, self.ff_known = self.ff_off, 0.0, True
+            self.note(f"feedforward {self.ff_said:+.4f} mA/V: switched off by this program while it recovers the laser "
+                      f"and holds it, so that no piezo move takes the current down: the current goes where it is put "
+                      f"(along with the piezo only as that tunes the laser to another frequency)")
+            return
+        self.ff_off = 0.0
         if on is True and _num(factor) and factor:
             p = self.p
             self.ff_said = float(factor)
@@ -2206,16 +2316,27 @@ class Recenter(CavitySteps):
 
     def place(self, i: float | None = None, v: float | None = None) -> float:
         """Where on its mode it sits (mA; where it is now, by default): its set current, less what this program moves
-        it by as its piezo moves (ff_soft: the part of its feedforward the DLC pro does not do itself). The piezo
+        it by as its piezo moves (ff_drift: the part of its feedforward the DLC pro does not do itself). The piezo
         onto the target (tune), or its lock following a drift, leaves it where it was; the current alone moves it."""
-        return (self.I if i is None else i) - self.ff_soft * (self.V if v is None else v)
+        return (self.I if i is None else i) - self.ff_drift * (self.V if v is None else v)
+
+    def hop_side(self) -> int:
+        """Which end of its mode it hopped off, by where it went: -1 off the top end (a laser's frequency goes down as
+        its current goes up, within a mode and from one to the next: too much current for the mode it was on, it goes to
+        one further down), +1 off the low end (up). The 739 nm master went 6350 GHz up each time its current had sunk
+        to 70.36 mA, 4 GHz down off the top (70.69 mA), or nowhere, its SHG signal gone. 0: no telling (on target, or
+        a laser whose cavity lock was taken over: where it is then is its lock's own share's doing too)."""
+        e = self.e0
+        if self.cavity or not self.shg or not math.isfinite(e) or abs(e) <= self.p.off_target():
+            return 0
+        return 1 if e > 0 else -1
 
     def shift_way(self) -> int:
         """Which way to move it first off a place that did not hold, nothing else to go by (-1: its current down).
         Its model's word on the hop, if it had one (the hop its current going up makes: down, and the other way
         round); else back the way its current came to it (come to going up, its chip goes on warming to it for a
-        while, as if it were still going up); else down (caught coming down from the top of its mode: further
-        in)."""
+        while, as if it were still going up); else away from the end of its mode it hopped off, by where it went
+        (hop_side); else down (caught coming down from the top of its mode: further in)."""
         hop = (self.record.get("model") or {}).get("hop")
         if hop:
             return -1 if hop.get("up") else 1
@@ -2225,7 +2346,7 @@ class Recenter(CavitySteps):
             return -1 if self.back_at == "up" else 1
         if self.settled is not None:
             return -1 if self.settled["up"] else 1
-        return -1
+        return self.hop_side() or -1
 
     def shift_off(self):
         """Back on its right mode and on target, it is left as it is; so whether a place holds, only its staying there
@@ -2241,10 +2362,12 @@ class Recenter(CavitySteps):
         st = self.stays
         if st is None or not st.gone or self.shifts >= self.SHIFT_TRIES:
             return True
-        step, soft = max(self.p.step, 1e-3), self.ff_soft
-        here = self.place()
+        step, soft = max(self.p.step, 1e-3), self.ff_drift
+        here, way = self.place(), self.shift_way()
         lo, hi, _ = self.window()
-        to = st.next(here, soft, step, self.shift_way(), lo - soft * self.V, hi - soft * self.V, self.p.lean)
+        # (what held the last time, unless it hopped off the other end now)
+        lean = 0.0 if self.hop_side() and self.p.lean * way < 0 else self.p.lean
+        to = st.next(here, soft, step, way, lo - soft * self.V, hi - soft * self.V, lean)
         if to is None:
             return True
         d, a0, v0 = to - here, self.mA(self.I), self.V
@@ -2266,7 +2389,8 @@ class Recenter(CavitySteps):
             i = min(max(here + d * k / n + soft * self.V, lo), hi)
             di = i - self.I
             e1 = yield from self.move(current=i)
-            out = "hop" if self.jumped(e, e1, di) and (yield from self.hopped(e, di)) else (yield from self.tune())
+            out = ("hop" if self.jumped(e, e1, di) and (yield from self.hopped(e, di)) else
+                   (yield from self.tune(along=not self.ff_off)))  # (back to the same frequency: ff_drift)
             if out != "ok":
                 st.edge(self.I, self.V)
                 # (what its piezo's steps seemed to tune it by as it hopped, or ran on two modes: not gone by)
@@ -2602,9 +2726,10 @@ class Recenter(CavitySteps):
                   f"the map's {want:+.0f} MHz: it did not come back the same way")
         return False
 
-    def tune(self, band: Band | None = None):
+    def tune(self, band: Band | None = None, along: bool = True):
         """Piezo onto the target at fixed current -> 'ok', 'limit', 'hop', 'lost' or 'slow'.
-        With the piezo at its limit, the current finishes the job if that stays inside band."""
+        With the piezo at its limit, the current finishes the job if that stays inside band. along: the current moved
+        along with the piezo by what its DLC pro does not do of its feedforward itself (ff_soft)."""
         self.stage = "tuning the piezo"
         for _ in range(self.MAX_TUNE):
             e = self.e
@@ -2627,7 +2752,7 @@ class Recenter(CavitySteps):
                 continue
             if not self.ff_known:  # (what its feedforward does, seen first: the current moved along by what it
                 yield from self.check_ff(v)  # does not)
-            soft = self.ff_soft * (v - self.V)
+            soft = self.ff_soft * (v - self.V) if along else 0.0
             e2 = yield from self.move(offset=v, current=self.I + soft if soft else None)
             if not math.isfinite(e2):
                 return "lost"
@@ -2974,11 +3099,14 @@ class Recenter(CavitySteps):
         modes at once, the wavemeter reads now one, now the other, sometimes nonsense)."""
         return self.jumped(e0, (yield from self.steady()), di, dv)
 
-    def learn_slope(self, di: float, de: float):
-        """MHz/mA within the mode, from a current step that was not a hop."""
+    def learn_slope(self, di: float, de: float, sure: bool = False):
+        """MHz/mA within the mode, from a current step that was not a hop (sure: there and back). The middle one of the
+        last few, three at least: where it runs on two modes, a step says anything (-6300 for a laser that tunes by
+        -250, the first step of a recovery: a neighbour was then taken for its right mode)."""
         if abs(di) >= 0.05 and math.isfinite(de):
             self._slopes.append(de / di)
-            self.slope = _median(self._slopes)
+            if sure or len(self._slopes) >= 3:
+                self.slope = _median(self._slopes)
 
     def badness(self, m: cavity.ModeCheck) -> float:
         """How far from single-mode an SHG sweep looks, for telling better from worse: the main
@@ -3154,7 +3282,7 @@ class Recenter(CavitySteps):
         e1 = yield from self.move(current=i0 + di)
         e2 = yield from self.move(current=i0)
         if all(math.isfinite(x) for x in (e0, e1, e2)) and abs(e2 - e0) < self.threshold:
-            self.learn_slope(di, e1 - 0.5 * (e0 + e2))
+            self.learn_slope(di, e1 - 0.5 * (e0 + e2), sure=True)
 
     def settle_in(self, way: int):
         """It has just hopped onto a mode: it is at that mode's edge, where the one it came from still
@@ -3265,28 +3393,33 @@ class Recenter(CavitySteps):
     # -------------------------------------------------------------- the catch
     def catch_mode(self):
         """As by hand, for a laser with a neighbouring mode close by (method 'catch'): back onto the right mode, the one
-        it was on target on before it hopped, by the current (catch: up, then down a step at a time until it is on it,
-        its SHG peak within 1 - catch_min of the optimum's; a few goes, then from v_opt +- pc_try); then the piezo
-        walked onto the target, the current parked high in the mode now and then on the way
-        (walk_on). A laser on the right mode and as good as that has its current parked at the top end of where the
-        mode is at its best all the same (park_top: the feedforward takes it down as the piezo drifts up, relock after
-        relock, until the mode is no good there), then the piezo walked; with nothing but the wavemeter, it is left as
-        it is but for the piezo onto the target. A hop on the way: caught again from where it is."""
+        it was on target on before it hopped, by the current (resets; then catch: up, then down a step at a time until
+        it is on it, its SHG peak within 1 - catch_min of the optimum's; a few goes, then from v_opt +- pc_try): left at
+        the highest current at which it is on it with a clean SHG sweep; then the piezo walked onto the target
+        (walk_on), and if that is far from where its current was parked, parked again there. A laser on its right mode
+        and as good as that is left as it is but for the piezo onto the target; for Recenter now, and once it had
+        stopped lasing, its current is parked as by hand all the same (from_top). With probe, as before December: at
+        the top end of where the mode is at its best always, and now and then on the walk (park_top). A hop on the way:
+        caught again from where it is."""
         self.stage = "looking at the mode"
         if self.shg_ok:
             yield from self.shg_scan(True)
         hops = 0
         for rnd in range(self.CATCH_ROUNDS):
             if not math.isfinite(self.e) and not math.isfinite((yield from self.read())):
-                if (yield from self.alive()) is False:
+                alive = yield from self.alive(seen=not self.by_hand())
+                if alive is False:
                     raise self.stopped()  # (the wavemeter lost it: it stopped lasing, by the SHG sweep or the seed)
-                raise Failed("no valid readings")
+                if alive or not self.seed_full():
+                    raise Failed("no valid readings")
+                self.note(f"the wavemeter reads nothing of it at {self.mA(self.I):.2f} mA, and its SHG sweep is flat, "
+                          f"but its seed power is as usual ({self.seed:.2f} mW): on more than one mode")
             if not (yield from self.on_right("the mode")):
                 reset = yield from self.resets()
                 if not reset and not (yield from self.catch()):
                     yield from self.fall_back(self.not_caught())
                     return
-                if reset and self.shg_ok and self.p.probe:  # (a reset leaves it at nominal: to the top end of its
+                if reset and self.shg_ok and self.p.probe:  # (this one leaves it at nominal: to the top end of its
                     #                                           best, as a go does)
                     yield from self.ask("Back on its right mode: the current up a step at a time while its SHG peak "
                                         "stays at its best, then back two steps (the top end of where the mode is at "
@@ -3315,6 +3448,18 @@ class Recenter(CavitySteps):
                 if (yield from self.park_top(floor=True)):
                     continue  # (it hopped going up, and stayed there: caught again)
                 self.topped = (round(self.mA(i), 4), round(self.mA(self.I), 4))
+            elif rnd == 0 and self.caught is None and (not self.quick or self.panics) and self.by_hand():
+                yield from self.ask("On the right mode: its current as by hand, up until its SHG sweep is not clean "
+                                    "any more, then slowly down onto the mode again, to the highest current at which "
+                                    "it is clean; then the piezo onto the target")
+                i = self.I
+                self.note("on the right mode" + (f", its SHG peak {self.q:.2f} of the optimum's" if self.q is not None
+                                                 else "") + (": it had stopped lasing" if self.panics else
+                                                             ": Recenter now") + ", so its current is parked as by "
+                          "hand: up, and slowly down to the highest at which its SHG sweep is clean")
+                if not (yield from self.from_top()):
+                    continue  # (it did not come back onto the mode: caught again)
+                self.topped = (round(self.mA(i), 4), round(self.mA(self.I), 4))
             elif rnd == 0 and self.caught is None:
                 self.note("on the right mode" + (f", its SHG peak {self.q:.2f} of the optimum's" if self.q is not None
                                                  else "") + ": only the piezo onto the target")
@@ -3329,14 +3474,27 @@ class Recenter(CavitySteps):
                 raise Failed(f"the target is {self.e / 1e3:+.2f} GHz away: {need:+.1f} V of piezo, beyond the "
                              f"{self.v_lo:.1f} … {self.v_hi:.1f} V it may use (Piezo moves at most, in Mode-hop "
                              f"recovery…)")
+            aim, i_aim = self.V + need, self.I + self.ff_soft * need  # (where it will be on target, on this mode)
             outcome = yield from self.walk_on(repark=self.p.probe and (self.caught is not None
                                                                        or self.topped is not None))
+            far = self.by_hand() and abs(aim - self.parked_v) > self.FAR_PARK and self.reparked < self.REPARKS
+            over = not any(abs(aim - v) < self.NEAR_V for v in self.not_above)  # (else it would not come back onto it)
             if outcome == "ok":
+                if far:  # (which currents its mode holds over goes with its frequency: parked again, on target)
+                    self.reparked += 1
+                    self.on_target_at(self.V, self.I)
+                    self.note(f"on target {self.V - self.parked_v:+.2f} V from where its current was parked: parked "
+                              f"again here, as by hand" + ("" if over else ", but not from above its mode: coming down "
+                                                           "did not catch it here"))
+                    yield from self.from_top(over)
+                    continue  # (and the piezo onto the target again; or caught again, here)
                 if (yield from self.good_here()):
                     return
                 continue  # not as good on target after all: caught again
             if outcome in ("hop", "sick", "retune"):
                 hops += outcome == "hop"
+                if far and over and outcome == "hop":  # (not back to where it was caught, to hop on the same way again: caught
+                    self.on_target_at(aim, i_aim)  # where it is to be on target)
                 continue
             raise Failed(f"the piezo did not bring it onto the target ({outcome}, {self.e:+.0f} MHz from it)")
         yield from self.fall_back(f"it did not settle on the target on the right mode in {self.CATCH_ROUNDS} goes"
@@ -3354,6 +3512,12 @@ class Recenter(CavitySteps):
             "the modes mapped instead, and the one that holds best put on the target, as the map does"))
         yield from self.go_back()
         yield from (self.walk() if self.shg_ok else self.find())
+
+    def on_target_at(self, v: float, i: float):
+        """Its right mode is on target with the piezo at v (its current i, as set, there): where its resets go back to,
+        and what tells its right mode, from now on."""
+        v = min(max(v, self.v_lo), self.v_hi)
+        self.v_ref, self.i_ref, self.v_opt, self.v_from = v, i, v, "where it is on target"
 
     def off_right(self) -> float:
         """MHz from where the right mode would be, here: on target where the laser was before it hopped (ref), moved
@@ -3374,9 +3538,14 @@ class Recenter(CavitySteps):
             return min(self.hops)
         if self.spacing:
             return self.spacing
-        if math.isfinite(self.e0) and abs(self.e0) >= 1000.0 and not self.cavity:
+        if math.isfinite(self.e0) and 1000.0 <= abs(self.e0) <= SPACING_MOST and not self.cavity:
             return abs(self.e0)
         return self.SPACING_GUESS
+
+    @staticmethod
+    def hop_size(spacing: float) -> float:
+        """MHz: a bigger step between two readings is a hop, its modes `spacing` apart."""
+        return min(max(HOP_MIN, 0.4 * spacing), HOP_MOST)
 
     def right_mode(self) -> bool:
         """Is it on the right mode (off_right within RIGHT of a mode spacing)?"""
@@ -3390,12 +3559,15 @@ class Recenter(CavitySteps):
                 if abs(at) >= 100.0 else f"within ± {self.RIGHT * self.spacing_now() / 1e3:.2f} GHz of the target")
 
     def hop_seen(self, e0: float, e1: float, di: float = 0.0, dv: float = 0.0):
-        """A hop, confirmed: its size, for the mode spacing (and what is taken for a hop)."""
+        """A hop, confirmed: its size, for the mode spacing (and what is taken for a hop). Not one beyond SPACING_MOST:
+        that went to another of its chip's modes (the 739 nm master coming down from the top of its window jumps
+        thousands of GHz; learned as its spacing, anywhere within 1.8 THz was its right mode, and no hop from one of its
+        modes to the next was seen as one)."""
         if math.isfinite(e0) and math.isfinite(e1):
             size = abs(e1 - e0 - self.slope * di - (self.kv * dv if self.kv_known else 0.0))
-            if size >= HOP_MIN:
+            if HOP_MIN <= size <= SPACING_MOST:
                 self.hops.append(size)
-                self.threshold = max(HOP_MIN, 0.4 * self.spacing_now())
+                self.threshold = self.hop_size(self.spacing_now())
 
     def usual_shg(self) -> float:
         """V: its SHG cavity's intra-cavity signal, locked, at the optimum (or as usual, or when this began)."""
@@ -3465,18 +3637,26 @@ class Recenter(CavitySteps):
 
     def reset(self):
         """As by hand: the piezo to where it was last on target as it should be, if that was of late, else to the
-        optimum's (v_opt), and the current to nominal (the optimum's, as set by hand; else the nominal current), then
-        the current reset_up mA up, down a mA at a time to reset_slow mA above nominal, and on down to nominal step mA
-        at a time, a reading each: coming from that far above, it lands on its right mode there, as a rule. True if it
-        is on it (the wavemeter says so; its SHG sweep single-mode, or its peak within 1 - catch_min of the optimum's),
-        caught there."""
+        optimum's (v_opt), and the current to nominal (the optimum's, as set by hand; else the nominal current; the
+        higher of that and where it ran last), then the current reset_up mA up, down a mA at a time to reset_slow mA
+        above nominal, and on down step mA at a time, a reading each, its SHG sweep looked at where it is on its right
+        mode, until that is clean: it is left there (settle_top), at the highest current at which it is on its mode with
+        a clean SHG sweep; at most LOWER below where it ran (down_onto). On its mode with a clean sweep up there
+        already, first further up (climb). The next reset, that one not having done it, takes the slow part from
+        further up.
+        Without an SHG sweep, or with probe: down to nominal (where it was last on target, if that was of late), and
+        there: on its right mode, as a rule, coming from that far above. True if it is on it (the wavemeter says so; its
+        SHG sweep single-mode, or its peak within 1 - catch_min of the optimum's), caught there."""
         p = self.p
         v_nom = min(max(self.v_opt, self.v_lo), self.v_hi)
-        if self.ref_given:  # (where it was last on target: the current it ran at there, as the piezo: its mode's
+        up, slow, hand = p.reset_up, min(max(p.reset_slow, 0.0), p.reset_up), self.by_hand()
+        if hand:
+            a_nom, a_low = self.ran_at(v_nom)
+            slow = min((2 * self.resets_done + 1) * slow, up)  # (not the same over again)
+        elif self.ref_given:  # (where it was last on target: the current it ran at there, as the piezo: its mode's
             a_nom = self.mA(self.i_ref, v_nom)  # place in the current goes with the piezo)
         else:
             a_nom = p.opt_i if p.optimum else (p.i_nom or self.mA(self.I0, self.V0))
-        up, slow = p.reset_up, min(max(p.reset_slow, 0.0), p.reset_up)
         if abs(v_nom - self.V) > 0.5 and not self.kv_known:  # (where the right mode is there: the piezo tuning says)
             for _ in range(2):
                 if not self.kv_measured:
@@ -3489,48 +3669,112 @@ class Recenter(CavitySteps):
         n = self.resets_done
         yield from self.ask(f"Reset, as by hand: the piezo to {v_nom:.2f} V and the current to {a_nom:.2f} mA, then "
                             f"up {up:g} mA, down a mA at a time to {slow:g} mA above it, and on down {p.step:g} mA at "
-                            f"a time to {a_nom:.2f} mA, where it should be on its right mode again")
+                            f"a time " + ("until it is on its right mode with a clean SHG sweep" if hand else
+                                          f"to {a_nom:.2f} mA, where it should be on its right mode again"))
         self.stage = f"reset ({n}): piezo to {v_nom:.2f} V"
         for vk in _steps(self.V, v_nom, 5.0):
             yield from self.move(offset=vk, read=False)
-
-        def at(a: float) -> float:  # the set current for a mA measured, with the piezo where it is
-            return a - self.act_offset - self.ff * (self.V - self.V0)
-
+        at = self.set_for  # (the set current for a mA measured, with the piezo where it is)
         self.stage = f"reset ({n}): current up {up:g} mA"
         yield from self.move(current=at(a_nom + up), read=False, top=True)
         yield from self.arrive()
-        pts = []
+        pts, best = [], None
         self.stage = f"reset ({n}): current back down"
+        if hand:  # (the slow part: down_onto)
+            slow = min(slow, self.mA(self.i_hi) - a_nom)
         if p.smooth:  # ramped steadily: a mA a reading down to reset_slow above, then a step a reading
-            for to, per in ((slow, 1.0), (0.0, p.step)):
+            for to, per in ((slow, 1.0),) if hand else ((slow, 1.0), (0.0, p.step)):
                 if abs(self.I - at(a_nom + to)) > 1e-9:
-                    got = yield from self.sweep(current=at(a_nom + to), per=per, top=True, rest=to == 0.0)
+                    got = yield from self.sweep(current=at(a_nom + to), per=per, top=True, rest=hand or to == 0.0)
                     pts += [[round(self.mA(x.i), 4), round(x.e, 1) if math.isfinite(x.e) else None]
                             for x in got.samples if x.e is not None]
         else:
-            for k in _steps(up, slow, 1.0) + (_steps(slow, 0.0, p.step) if slow > 0 else []):
+            for k in _steps(up, slow, 1.0) + (_steps(slow, 0.0, p.step) if slow > 0 and not hand else []):
                 e = yield from self.move(current=at(a_nom + k), top=True)
                 pts.append([round(self.mA(self.I), 4), round(e, 1) if math.isfinite(e) else None])
         yield from self.steady()  # (one odd reading does not count)
-        on, q = self.right_mode(), None
-        if on and self.shg_ok:
-            q = yield from self.quality("after the reset")
-        ok = on and (q is None or self.good(q) or self.last_look[0] is True)
+        if hand:
+            if (yield from self.clean("coming down")):
+                yield from self.climb()
+            ok, on, best, _, way = yield from self.down_onto(max(at(a_low - self.LOWER), self.i_lo))
+            pts, q = pts + way, self.q
+        else:
+            on, q = self.right_mode(), None
+            if on and self.shg_ok:
+                q = yield from self.quality("after the reset")
+            ok = on and (q is None or self.good(q) or self.last_look[0] is True)
         self.record.setdefault("reset", []).append({"v": round(self.V, 3), "go": n, "on": ok, "points": pts})
         del self.record["reset"][:-4]
         where = f"{self.mA(self.I):.2f} mA, {self.V:.2f} V"
         if ok:
-            self.caught = self.reset_hit = (self.V, self.mA(self.I))
+            self.caught = (self.V, self.mA(self.I))
             self.q_best = q or 0.0
             self.note(f"reset {n}: on the right mode at {where}, {self.e / 1e3:+.3f} GHz from the target"
                       + (f", its SHG peak {q:.2f} of the optimum's" if q is not None else "")
-                      + (f" ({self.last_look[1]})" if q is not None and not self.good(q) else ""))
+                      + (f" ({self.last_look[1]})" if q is not None and not self.good(q) else "")
+                      + (": the top end of where its SHG sweep is clean" if hand else ""))
+            if hand:
+                yield from self.settle_top()
+            self.reset_hit = (self.V, self.mA(self.I))
             return True
+        if hand:
+            yield from self.dark_still(pts)
+            self.note(f"reset {n}: " + (f"on the right mode on the way down to {where}, but its SHG peak "
+                                        f"{best or 0.0:.2f} of the optimum's at most ({self.last_look[1]})" if on else
+                                        f"not on the right mode down to {where} ({self.right_text()}; "
+                                        + (f"{self.e / 1e3:+.3f} GHz)" if math.isfinite(self.e) else "no reading)")))
+            return False
         self.note(f"reset {n}: " + ((f"on the right mode at {where}, but its SHG peak {q:.2f} of the optimum's ("
                                      f"{self.last_look[1]})") if on else
                                     f"not on the right mode at {where} ({self.right_text()}; "
                                     + (f"{self.e / 1e3:+.3f} GHz)" if math.isfinite(self.e) else "no reading)")))
+        return False
+
+    def clean(self, why: str):
+        """On its right mode here, its SHG peak as it should be?"""
+        return self.right_mode() and self.fair((yield from self.quality(why)))
+
+    def climb(self, over: bool = True):
+        """On its right mode with a clean SHG sweep, as by hand: the current up, HIGHER steps at a time, until the sweep
+        is not clean any more (a second mode beginning), it has hopped (one mode down, as a rule), or its window ends:
+        the top end of its mode is below there. Not over the top (over False: it would not come back onto its mode):
+        NEARLY mA at a time, and a sweep that is not clean looked at again."""
+        a, di = self.mA(self.I), self.HIGHER * self.p.step
+        if not over:
+            di = max(min(di, self.NEARLY), self.p.step)
+        while self.I < self.i_hi - 1e-9:
+            i0, e0 = self.I, self.e
+            yield from self.move(current=min(self.I + di, self.i_hi))
+            if self.jumped(e0, self.e, self.I - i0) and (yield from self.hopped(e0, self.I - i0)):
+                self.hop_seen(e0, self.e, self.I - i0)
+            if not (yield from self.clean("going up")) and (over or not (yield from self.clean("going up, again"))):
+                break
+        self.note(f"on the right mode with a clean SHG sweep at {a:.2f} mA: up to {self.mA(self.I):.2f} mA, "
+                  + ("where it is not" if self.I < self.i_hi - 1e-9 else "the top of its window")
+                  + ", to come down onto the top end of its mode")
+
+    def from_top(self, over: bool = True):
+        """On its right mode: its current parked as by hand: up until its SHG sweep is not clean any more (climb; over:
+        however far), and slowly down onto the mode again (down_onto, settle_top): it is left at the highest current at
+        which it is on it with a clean sweep. Not clean to begin with, it is at one end of its mode: trimmed up, then
+        down, until it is (mend). True if so; False: it did not come back onto it (to be caught again)."""
+        a = self.mA(self.I)
+        self.stage = "its current as by hand: up, and slowly down onto its mode"
+        clean = yield from self.clean("before going up")
+        if not clean and self.right_mode():
+            clean = (yield from self.mend()) and self.right_mode()
+        if clean:
+            yield from self.climb(over)
+        ok, *_, pts = yield from self.down_onto(max(self.set_for(a - self.LOWER), self.i_lo))
+        if ok:
+            self.caught, self.q_best = (self.V, self.mA(self.I)), self.q or 0.0
+            yield from self.settle_top()
+            self.note(f"parked as by hand: the current {a:.2f} → {self.mA(self.I):.2f} mA, by way of the top end of "
+                      f"its mode")
+            return True
+        yield from self.dark_still(pts)
+        self.note(f"it did not come back onto the right mode down to {self.mA(self.I):.2f} mA, from the top end of it: "
+                  f"caught again")
         return False
 
     def from_home(self, v: float, full: bool = False) -> str:
@@ -3582,6 +3826,7 @@ class Recenter(CavitySteps):
                     return True
                 if self.narrow:
                     return False  # (the same again would not do better)
+            self.not_above.append(self.V)
         return False
 
     def sweep_down(self):
@@ -3601,43 +3846,7 @@ class Recenter(CavitySteps):
         yield from self.arrive()
         self.stage = f"catching the right mode ({self.tries}): sweeping down"
         yield from self.read()
-        pts, seen, caught, best, above = [], False, False, None, False
-        if p.smooth and math.isfinite(self.e) and not self.right_mode():
-            # down to where it is on the right mode, ramped steadily, read on the way (from there a step at a time,
-            # its SHG peak looked at after each, as below)
-            got = yield from self.sweep(current=self.i_lo, watch=self.on_right_mode())
-            pts = [[round(self.mA(x.i), 4), round(x.e, 1) if math.isfinite(x.e) else None, None]
-                   for x in got.samples[:-1] if x.e is not None]
-            above = got.stopped
-            if got.stopped:
-                yield from self.steady()  # (where it is now, at rest)
-        while True:
-            on, q = self.right_mode(), None
-            if not on and not above and not seen and not self.shg_ok and math.isfinite(self.e):
-                yield from self.steady()  # (on another mode up there? one odd reading does not say so: the
-                on = self.right_mode()    # wavemeter reads nonsense now and then where the laser is on two)
-                above = not on and math.isfinite(self.e)  # (where it is caught is then where it hopped onto it)
-            if on:
-                seen = True
-                q = yield from self.quality("catching")
-                if q is not None:
-                    best = q if best is None else max(best, q)
-                if self.fair(q):
-                    yield from self.steady()  # (one odd reading does not count)
-                    caught = self.right_mode()
-            pts.append([round(self.mA(self.I), 4), round(self.e, 1) if math.isfinite(self.e) else None,
-                        None if q is None else round(q, 3)])
-            if caught:
-                break
-            if seen and not on:
-                yield from self.steady()
-                if not self.right_mode():
-                    break  # it hopped off the right mode: on down, it will not come back
-            i0, e0 = self.I, self.e
-            if not (yield from self.trim(-1)):
-                break  # the bottom of the window
-            if self._hop and (yield from self.hopped(e0, self.I - i0)):
-                self.hop_seen(e0, self.e, self.I - i0)
+        caught, seen, best, above, pts = yield from self.down_onto(self.i_lo)
         self.record.setdefault("catch", []).append({"v": round(self.V, 3), "go": self.tries, "caught": caught,
                                                     "right": round(self.kv * (self.V - self.v_ref), 1),
                                                     "tol": round(self.RIGHT * self.spacing_now(), 1),
@@ -3657,11 +3866,60 @@ class Recenter(CavitySteps):
                 self.caught = None
                 return False
         else:
+            yield from self.dark_still(pts)
             self.note(f"go {self.tries} at {self.V:.2f} V: " + (
                 "not on the right mode anywhere down to " if not seen else
                 (f"on the right mode, but its SHG peak no more than {best:.2f} of the optimum's, down to "
                  if best is not None else "on the right mode, not for long, down to ")) + f"{self.mA(self.I):.2f} mA")
         return caught
+
+    def down_onto(self, end: float):
+        """The current on down from where it is, a step at a time, a reading each, and where the laser is on the right
+        mode, its SHG sweep looked at, until its peak is as it should be there (fair): caught, at the highest current at
+        which it is. The right mode passed (on down, it hopped off it), or `end` (set mA; its window's bottom at the
+        latest): not caught. Ramped steadily (smooth) to where it is on the right mode, read on the way; from there a
+        step at a time. Returns (caught, seen: it was on the right mode, best: its best SHG peak there or None, above:
+        it came onto it on the way from another, points: [mA measured, MHz or None, SHG peak or None])."""
+        p = self.p
+        pts, seen, caught, best, above = [], False, False, None, False
+        if p.smooth and (math.isfinite(self.e) or self.by_hand()) and not self.right_mode() and self.I > end + 1e-9:
+            got = yield from self.sweep(current=end, watch=self.on_right_mode())
+            pts = [[round(self.mA(x.i), 4), round(x.e, 1) if math.isfinite(x.e) else None, None]
+                   for x in got.samples[:-1] if x.e is not None]
+            above = got.stopped
+            if got.stopped:
+                yield from self.steady()  # (where it is now, at rest)
+        while True:
+            on, q = self.right_mode(), None
+            if not on and not above and not seen and not self.shg_ok and math.isfinite(self.e):
+                yield from self.steady()  # (on another mode up there? one odd reading does not say so: the
+                on = self.right_mode()    # wavemeter reads nonsense now and then where the laser is on two)
+                above = not on and math.isfinite(self.e)  # (where it is caught is then where it hopped onto it)
+            if on:
+                seen = True
+                if self._looked == (self.I, self.V) and self.q is not None:
+                    q = self.q  # (looked at here just now)
+                else:
+                    q = yield from self.quality("catching")
+                if q is not None:
+                    best = q if best is None else max(best, q)
+                if self.fair(q):
+                    yield from self.steady()  # (one odd reading does not count)
+                    caught = self.right_mode()
+            pts.append([round(self.mA(self.I), 4), round(self.e, 1) if math.isfinite(self.e) else None,
+                        None if q is None else round(q, 3)])
+            if caught:
+                break
+            if seen and not on:
+                yield from self.steady()
+                if not self.right_mode():
+                    break  # it hopped off the right mode: on down, it will not come back
+            i0, e0 = self.I, self.e
+            if self.I - p.step < end - 1e-9 or not (yield from self.trim(-1)):
+                break  # (as far down as it is to go)
+            if self._hop and (yield from self.hopped(e0, self.I - i0)):
+                self.hop_seen(e0, self.e, self.I - i0)
+        return caught, seen, best, above, pts
 
     def on_right_mode(self):
         """A sweep's watch (Sample -> stop?): True at the second reading in a row on the right mode (off_right, of
@@ -3795,7 +4053,10 @@ class Recenter(CavitySteps):
     def settle_top(self):
         """Caught coming down, it is at the top edge of the mode: on down while its SHG peak grows, to where the mode is
         at its best, then back up to the top end of that (within WORSE of the best; a step inside it, as park_top
-        leaves it), as by hand. Nothing without an SHG sweep; a hop on the way down: back up a step, no further."""
+        leaves it), as by hand. Without probe: GO_IN steps in from there, its SHG sweep clean on the way, and no
+        further: the low end of a mode is the one not to go near. Nothing without an SHG sweep; a hop on the way down:
+        back up a step, no further."""
+        self.parked_v = self.V
         if not self.shg_ok or self.q is None:
             return
         self.stage = "into the mode it was caught on"
@@ -3871,9 +4132,11 @@ class Recenter(CavitySteps):
     def walk_on(self, repark: bool):
         """From the right mode, the piezo onto the target in walk_step V steps, a reading after each (a hop: 'hop')
         and, off target, the SHG peak (below catch_min of the optimum's: the current trimmed until it is not, mend;
-        else 'sick'). With repark (it was caught: at the top end of where the mode is at its best, settle_top), the
-        current parked there again every REPARK_EVERY steps (park_top), as by hand. 'ok' on target, 'limit' (the
-        piezo may go no further), 'retune' (the piezo tuned it otherwise: to be measured), or 'slow'."""
+        else 'sick'). The current moved along with the piezo by what its DLC pro does not do of its feedforward itself
+        (ff_soft: which currents its mode holds over goes with its frequency). With repark (it was caught: at the top
+        end of where the mode is at its best, settle_top), the current parked there again every REPARK_EVERY steps
+        (park_top). 'ok' on target, 'limit' (the piezo may go no further), 'retune' (the piezo tuned it otherwise: to
+        be measured), or 'slow'."""
         step = self.p.walk_step
         e = self.e
         if abs(e) > self.tol():
@@ -3913,7 +4176,10 @@ class Recenter(CavitySteps):
                 if self.jumped(e, self.e, self.I - i0):
                     return "hop"
                 continue
-            e1 = yield from self.move(offset=v)
+            if not self.ff_known:  # (what its feedforward does, seen first: the current moved along by what it
+                yield from self.check_ff(v)  # does not)
+            soft = self.ff_soft * (v - self.V)
+            e1 = yield from self.move(offset=v, current=self.I + soft if soft else None)
             if self.jumped(e, e1, dv=dv) and (yield from self.hopped(e, dv=dv)):
                 if math.isfinite(self.e) and abs(self.e - e) <= self.threshold:  # it moved, but not as it should
                     return self.retune((self.e - e) / dv)
@@ -4560,7 +4826,8 @@ class Recenter(CavitySteps):
         comes next), its signal dips below what the mode gives; as by hand, the current down while the signal rises
         (rising), until it rises no more; it is left upkeep_back mA below where it was back up. Not rising at first:
         it was not dipping, and the current goes back where it was. Returns the signal where it is left (V), with a
-        fresh reading of where the laser is."""
+        fresh reading of where the laser is: read again, where the current was put back (its light may have gone on
+        the way: 0 if it cannot be read)."""
         p = self.p
         if p.ease_step <= 0:
             return level
@@ -4570,11 +4837,20 @@ class Recenter(CavitySteps):
         if got is None:
             return level
         base, best, back, looks = got
-        if back is None:  # not dipping (or its SHG lock lost): back where it was
+        if back is None:  # not dipping (or its SHG lock lost, or its light gone): back where it was
             yield from self.fine_to(start)
             self.record["ease"] = {"from": round(self.mA(start), 4), "to": None, "signal": round(base, 4),
                                    "looks": looks}
-            return level
+            there = 0.0
+            for k in range(self.EASE_BACK):  # (its SHG lock may take a moment to catch it again)
+                if k:
+                    yield Wait(0.5)
+                xs = yield from self.intra(self.EASE_N)
+                there = _median(xs) if xs else 0.0
+                if there >= 0.5 * level:
+                    return level
+            yield from self.steady()
+            return there
         yield from self.fine_to(back - p.upkeep_back)
         xs = yield from self.intra(self.EASE_N)
         there = _median(xs) if xs else best
@@ -4824,6 +5100,7 @@ class Recenter(CavitySteps):
         if self.topped is not None:
             self.record["topped"] = list(self.topped)
         spacing = self.spacing if self.maps else (min(self.hops) if len(self.hops) >= 2 else 0.0)
+        spacing = spacing if spacing <= SPACING_MOST else 0.0  # (a map of a laser whose chip's modes decide)
         return Result(self.I, self.V, self.kv if self.kv_measured else 0.0, spacing, self.maps, self.readings, summary,
                       dict(self.learned), self.record, self.lock_e if self.cavity else math.nan)
 

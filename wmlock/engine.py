@@ -62,6 +62,17 @@ Currents are shown, and the nominal current given, as measured (current-act);
 the set current (current-set) is what a recovery writes, and is watched for
 changes by hand.
 
+A DLC pro's feedforward from the piezo to the current (feedforward.py) is read
+whenever this program begins to hold or to recover a laser whose mode-hop
+recovery is on, and switched off meanwhile (_take_ff; left on: Channel.ff_left
+says why): the piezo of a laser held on one frequency only makes up for its
+cavity's drift, and the feedforward would carry the current off its mode with
+it. While the lock tunes the laser, it moves the current along itself, by the
+same factor (Follow). The laser let go, it is switched on again (_give_ff,
+_ff_back). Which ones are off is kept in the settings (ff_taken): a program that
+was killed switches them on again on its next start. Switched on at the DLC pro
+meanwhile, it is switched off again (_ff_polled).
+
 A laser an SLS unit locks (sls.py; Channel.sls): its unit polled by a watch of its own (SlsWatch), its lock's
 dropouts logged as the dropout monitor's are; armed (Relock), a slave an SLS PLL's manual lock beat-locks to a master
 is guarded (sls.Guard): its PLL released the moment its master's lock or its beat is lost, the slave recovered if it
@@ -110,14 +121,14 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import dac
+from . import dac, feedforward
 from .dlcpro import SCAN_OUT, DLCPro, DecopError, Device, discover, drives, output_name, probe, scan_output
 from .dropouts import Monitor as DropoutMonitor
 from .dropouts import log as drop_log
 from .keep import ModeWatch
 from .lasermap import DARK, FOLDER, LOOK, MODEL_MIN, MapFile, MapPlan, Mapper, MapRunner, file_name, fmt_time
 from .lock import Lock, LockParams
-from .modehop import HOP_MIN, SEED_FLOOR, Guard, HopParams, Recenter, Runner, Stays, ff_does, perform
+from .modehop import SEED_FLOOR, Guard, HopParams, Recenter, Runner, Stays, ff_does, perform
 from .observe import Observation
 from .relock import TRANS, says_locked, setup_report, transmission_input, transmission_signal, usable_zero, volts
 from .reference import Reference, RefParams
@@ -134,9 +145,10 @@ CURRENT_ACT = "dl:cc:current-act"
 CAVITY_LOCK = "dl:lock:lock-enabled"
 SHG_STATE = "nlo:shg:lock:state-txt"
 SHG_INTRA = "nlo:pd:shg-int:photodiode"
-WATCHED = (CURRENT_ACT, CAVITY_LOCK, "dl:lock:state-txt", SHG_STATE, SHG_INTRA, SCAN_OUT)  # (and its piezo, current)
-FOLLOW_READ = ("dl:cc:feedforward-enabled", "dl:cc:feedforward-factor", CURRENT_ACT, "dl:cc:current-clip")  # (and its
-#              set current: engage reads them, its current to be moved along with its piezo, Follow)
+WATCHED = (CURRENT_ACT, CAVITY_LOCK, "dl:lock:state-txt", SHG_STATE, SHG_INTRA, SCAN_OUT, feedforward.ON)  # (and its
+#          piezo, its current)
+FOLLOW_READ = (feedforward.ON, feedforward.FACTOR, CURRENT_ACT, "dl:cc:current-clip")  # (and its set current: engage
+#              reads them, its current to be moved along with its piezo, Follow)
 FINE_N = 600   # polls: a level locked as usual is the median of the last this many running as it should...
 FINE_MIN = 10  # ...once there are this many (until then, the one learned before)
 OBSERVING = ("observe", "observe_end", "observed")  # remote(): a channel's lock observed, nothing changed
@@ -214,8 +226,9 @@ class Track:
 
 class Follow:
     """The wavemeter lock moving its laser's current along with its piezo while it tunes it to a new frequency (its
-    setpoint moved, or engaged far from it), as its DLC pro's feedforward is set to and does not (on a DL pro whose
-    piezo the scan's offset moves, its scan off, it follows the scan alone): the band of current its mode lases over
+    setpoint moved, or engaged far from it), as its DLC pro's feedforward is set to and does not: switched off by this
+    program for as long as it holds the laser (`taken`: feedforward.py), or, left on, following the scan alone (a DL pro
+    whose piezo the scan's offset moves, its scan off). The band of current its mode lases over
     moves with its piezo (the lab's 493 nm laser's 0.47 mA a volt), and a laser tuned without its current would hop a
     few GHz along. Not while the lock holds it on its setpoint: what its piezo makes up for there is its cavity's length
     drifting, which leaves where its mode lases as it was; its current moved along, it would hop sooner (that laser's
@@ -237,11 +250,11 @@ class Follow:
     SAME = 0.0005      # mA: ...(this near) is not a change by hand
 
     def __init__(self, factor: float, u0: float, i0: float, a0: float, lo: float, hi: float, clip: float,
-                 ff=None, now: float = 0.0):
+                 ff=None, now: float = 0.0, taken: bool = False):
         """factor: its feedforward's (mA/V); u0, i0, a0: its piezo, set and measured current where it is engaged;
         lo, hi: its window (mA, measured); clip: its current-clip; ff: what its feedforward does (mA/V; None: not
-        known, seen first)."""
-        self.factor = factor
+        known, seen first); taken: switched off by this program (ff 0)."""
+        self.factor, self.taken = factor, taken
         self.ue, self.se, self.ae = u0, i0, a0  # where it was engaged
         self.off = a0 - i0
         self.lo, self.hi = min(lo, a0), max(hi, a0)  # (never pulled into its window: only kept from leaving it)
@@ -337,7 +350,8 @@ class Follow:
                     f"piezo moves is seen once the wavemeter lock has moved that {self.probe:.2f} V (on a DL pro whose "
                     f"piezo the scan's offset moves, its scan off, it adds nothing); then as the lock tunes it to a "
                     f"new setpoint, its current follows its piezo by what the feedforward does not; {hold}")
-        does = "adds nothing as the scan's offset moves its piezo" if not self.ff else f"does {self.ff:+.3f} mA/V"
+        does = ("switched off by this program for as long as it holds it" if self.taken else
+                "adds nothing as the scan's offset moves its piezo" if not self.ff else f"does {self.ff:+.3f} mA/V")
         return (f"as the wavemeter lock tunes it to a new setpoint, its current follows its piezo, {self.k:+.3f} mA/V "
                 f"(its DLC pro's feedforward, {self.factor:+.3f} mA/V, {does}); {hold}"
                 + (f"; moved {self.total:+.3f} mA since it was locked" if self.total else "")
@@ -537,6 +551,9 @@ class Channel:
         self.follow = None     # Follow: it moves its current along with its piezo, as its feedforward does not (None:
         #                        it does not; its mode-hop recovery on, a DLC pro's feedforward on)
         self.follow_note = ""  # why it does not, when it was to
+        self.ff_left = ""      # its DLC pro's feedforward on and left so, though this program moves its piezo: why
+        #                        (Engine._take_ff; switched off by this program: Engine.ff_taken)
+        self.ff_asked = False  # it was polled on, and is about to be switched off (Engine._ff_polled)
         # a laser map (lasermap.py)
         self.mapper = None     # the map going on (a MapRunner)...
         self.map_last = None   # ...or the last one, over
@@ -981,6 +998,16 @@ class Engine:
         ref = config.get("reference")
         self.reference = Reference.from_config(ref) if ref else None
         self.dirty = False       # settings changed since the last save
+        # the lasers whose DLC pro's feedforward this program has switched off for now (feedforward.py), to be switched
+        # on again: (device, laser) -> its factor, mA/V. Kept in the settings: killed, it does that on the next start
+        self.ff_taken = {}
+        for d in config.get("ff_taken") if isinstance(config.get("ff_taken"), list) else ():
+            try:
+                self.ff_taken[str(d["device"]), int(d["laser"])] = float(d["factor"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        self.ff_giving = set()   # ...those being switched on again just now...
+        self.ff_next = {}        # ...and those that could not be: tried again then (monotonic)
         self.stopping = False    # stop() under way
         self._ticking = threading.Event()  # set: its ticker is to end (stop())
         self._ticker = threading.Thread(target=self._tick_runners, daemon=True, name="recoveries' ticker")
@@ -1049,6 +1076,11 @@ class Engine:
         with self.lock:
             for ch in self.channels.values():
                 self._release(ch)  # a channel switched on for a look or a recovery: off again
+            for key in list(self.ff_taken):  # (the feedforwards switched off meanwhile: on again)
+                self._give_ff(key)
+        end = time.monotonic() + self.FF_END_S
+        while self.ff_giving and time.monotonic() < end:
+            time.sleep(0.02)
         end = time.monotonic() + 2.0
         while getattr(self.source, "switching", False) and self.source.is_alive() and time.monotonic() < end:
             time.sleep(0.02)
@@ -1411,6 +1443,7 @@ class Engine:
                 alarm = self._keep_due(ch, now)
                 if alarm is not None:
                     self._start_keep(ch, alarm)
+        self._ff_back(now)
 
     KEEP_ASK_S = 1.0  # s between two looks at a laser's watch (is a second mode beginning?)
 
@@ -1725,13 +1758,15 @@ class Engine:
         if not got:
             return None
         on, factor, a0, clip, s0 = got
-        if on is not True or not _num(factor) or not factor or not all(_num(x) for x in (a0, clip, s0)):
+        off = self.ff_off(ch) if on is not True else 0.0  # (switched off by this program: all of it the lock's to do)
+        factor = off or factor
+        if not (on is True or off) or not _num(factor) or not factor or not all(_num(x) for x in (a0, clip, s0)):
             return None
         hop = ch.hop
         mid = hop.i_nom or a0
         known = bool(hop.ff_set) and abs(hop.ff_set - factor) < 1e-9  # (seen before, at this factor)
         f = Follow(float(factor), v, s0, a0, mid - hop.i_below, mid + hop.i_window, clip,
-                   ff=hop.ff_act if known else None, now=time.monotonic())
+                   ff=0.0 if off else hop.ff_act if known else None, now=time.monotonic(), taken=bool(off))
         if f.k is not None and abs(f.k) < 1e-6:  # (its DLC pro's feedforward does it all)
             ch.follow_note = self._ff_does_it(f.factor)
             return None
@@ -1746,6 +1781,171 @@ class Engine:
         with self.lock:
             if ch.token == tok and ch.state == "on":
                 self._disengage(ch, f"unlocked: {exc}")
+
+    # ------------------- its DLC pro's feedforward, off while this program moves its piezo (feedforward.py)
+    FF_RETRY_S = 30.0  # s: one that could not be switched on again is tried again this long after
+    FF_END_S = 4.0     # s: stop() waits this long at most for them to be on again
+
+    def ff_off(self, ch: Channel) -> float:
+        """mA/V: its DLC pro's feedforward's factor, if this program has switched it off for now (0: it has not)."""
+        return self.ff_taken.get((ch.device, ch.laser), 0.0)
+
+    def _ff_wanted(self, ch: Channel) -> bool:
+        """Its DLC pro's feedforward is to be off now: this program moves its piezo to hold it on one frequency (its
+        wavemeter lock; the trim of a laser an SLS PLL holds), to bring it somewhere (steered to its beat point), or to
+        recover it. Only with its mode-hop recovery on: its current is polled then, and the lock moves it along as it
+        tunes the laser (Follow). Not for a laser its DLC pro locks to a cavity, but while it is recovered; an upkeep, a
+        keeping, leaves it as it finds it."""
+        if not ch.device or ch.dac or not ch.hop.enabled:
+            return False
+        if ch.state == "recovering":
+            return not ch.upkeeping or ch.keep_locked or bool(self.ff_off(ch))
+        if ch.state == "engaging":
+            return True
+        if ch.state != "on":
+            return False
+        if ch.sls.on:
+            return ch.steering is not None or (ch.beat_slave and ch.sls.trim and ch.sls_guard is not None)
+        return ch.lock.active and not ch.relock
+
+    def _take_ff(self, ch: Channel, client, laser: tuple, piezo: str, cc: str, tok: int,
+                 settle: float = feedforward.SETTLE, nudge: bool = True):
+        """In a job (its controller's thread): the feedforward of its laser (laser: its device and number; piezo, cc:
+        the parameters that set its piezo and its current) read, and switched off if it is on, its current left where it
+        runs; from then on this program owes its DLC pro to switch it on again (ff_taken). Left on where that is no
+        help, or would make its current step (Channel.ff_left: why): one its recoveries saw to add nothing as the piezo
+        moves; one of a laser its DLC pro locks, not seen yet (this recovery sees what it does first); one that may add
+        to its measured current (feedforward.ADDS), unless a nudge of its piezo shows that it moves the set current
+        (kept then: HopParams.ff_sets)."""
+        device, n = laser
+        st = feedforward.read(client, n, cc)
+        with self.lock:
+            if ch.token != tok or (ch.device, ch.laser) != laser:
+                return
+            was = laser in self.ff_taken
+            if not st.works:
+                if was and st.factor:  # (off since before: its factor as it is now)
+                    self.ff_taken[laser] = st.factor
+                return
+            hop = ch.hop
+            seen = bool(hop.ff_set) and abs(hop.ff_set - st.factor) < 1e-9
+            sets = bool(hop.ff_sets) and abs(hop.ff_sets - st.factor) < 1e-9
+            if seen and not hop.ff_act:
+                ch.ff_left = "it adds nothing as its piezo moves (seen by its recoveries: it follows the scan alone)"
+            elif not seen and not sets and hop.cavity:
+                ch.ff_left = "what it does as its piezo moves is to be seen first"
+            if ch.ff_left:
+                return
+        apart = st.act - st.i
+        if not was and not sets and abs(apart) > feedforward.ADDS:
+            sets = nudge and feedforward.moves_set(client, n, piezo, cc, st.factor)
+            with self.lock:
+                if sets:
+                    hop.ff_sets, self.dirty = st.factor, True
+                else:
+                    ch.ff_left = (f"it may be what its measured current is {apart:+.2f} mA from its set one by, and "
+                                  f"its current would step by that, were it switched off")
+            if not sets:
+                log.warning("channel %d: its DLC pro's feedforward (%+.3f mA/V) left on: %s", ch.n, st.factor,
+                            ch.ff_left)
+                return
+        with self.lock:
+            self.ff_taken[laser] = st.factor  # (before it is: whatever comes, it is to be switched on again)
+            self.dirty = True
+        try:
+            i, act, said = feedforward.switch(client, n, cc, False, settle)
+        except DecopError as exc:  # (refused: as it was)
+            with self.lock:
+                self.ff_taken.pop(laser, None)
+                ch.ff_left = f"its DLC pro would not switch it off ({exc})"
+            log.warning("channel %d: its feedforward (%+.3f mA/V) left on: %s", ch.n, st.factor, ch.ff_left)
+            return
+        with self.lock:
+            if (ch.device, ch.laser) == laser:
+                ch.current_set, ch.current = i, act
+        log.info("channel %d: its DLC pro's feedforward (%+.3f mA/V)%s switched off while this program moves its "
+                 "piezo: its current stays where it is put%s", ch.n, st.factor, ", on again meanwhile," if was else "",
+                 f" ({said})" if said else "")
+
+    def _give_ff(self, laser: tuple):
+        """A laser's feedforward (laser: its device and number), switched off by this program, on again (a job of its
+        controller's); one that is on already is as it should be. What does not work is tried again later (_ff_back)."""
+        if laser not in self.ff_taken or laser in self.ff_giving:
+            return
+        self.ff_giving.add(laser)
+        device, n = laser
+        held = any(c.sls.on for c in self.channels.values() if (c.device, c.laser) == laser)
+
+        def job(client):
+            cc = drives(scan_output(client, n))[1]
+            st = feedforward.read(client, n, cc)
+            i, act, said = st.i, st.act, ""
+            if not st.on:
+                i, act, said = feedforward.switch(client, n, cc, True, 0.0 if held else feedforward.SETTLE)
+            with self.lock:
+                factor = self.ff_taken.pop(laser, st.factor)
+                self.ff_giving.discard(laser)
+                self.ff_next.pop(laser, None)
+                self.dirty = True
+                chans = [ch for ch in self.channels.values() if (ch.device, ch.laser) == laser]
+                for ch in chans:
+                    ch.current = act
+                    if ch.current_set is not None:
+                        ch.current_set = i
+            log.info("%s: its DLC pro's feedforward (%+.3f mA/V) %s%s",
+                     f"channel {chans[0].n}" if chans else f"laser{n} of {device}", factor,
+                     "on again already" if st.on else "switched on again, as it was", f" ({said})" if said else "")
+
+        def failed(exc):
+            with self.lock:
+                self.ff_giving.discard(laser)
+                first = laser not in self.ff_next
+                self.ff_next[laser] = time.monotonic() + self.FF_RETRY_S
+            if first:
+                log.warning("laser%d of %s: its feedforward, switched off by this program, could not be switched on "
+                            "again (%s): tried again every %.0f s", n, device, exc, self.FF_RETRY_S)
+
+        self._controller(device).submit(job, failed)
+
+    def _ff_back(self, now: float):
+        """The feedforwards switched off by this program that need not be any more (_ff_wanted: unlocked, a recovery
+        over; or left so by a program that was killed) switched on again; not while the laser is mapped (its map looks
+        at its feedforward itself, and leaves it as it found it)."""
+        for laser in list(self.ff_taken):
+            if laser in self.ff_giving or now < self.ff_next.get(laser, 0.0):
+                continue
+            ch = next((c for c in self.channels.values() if (c.device, c.laser) == laser), None)
+            if ch is None or not (ch.state == "mapping" or self._ff_wanted(ch)):
+                self._give_ff(laser)
+
+    def _ff_polled(self, ch: Channel, on):
+        """Its DLC pro's feedforward, polled, is on, though it is to be off now: switched on at the DLC pro (or its
+        power was off), or this program moves its piezo only since (a laser an SLS PLL holds, steered or trimmed; its
+        mode-hop recovery just enabled): switched off, its Follow from there. (Being locked, or a recovery beginning,
+        that sees to it itself.)"""
+        if on is not True or ch.ff_left or ch.ff_asked or not self._ff_wanted(ch) or ch.state == "engaging" or (
+                ch.state == "recovering" and ch.runner is None and ch.steering is None):
+            return
+        ch.ff_asked = True
+        tok, laser, settle = ch.token, (ch.device, ch.laser), 0.0 if ch.sls.on else feedforward.SETTLE
+
+        def job(client):
+            piezo, cc = self._drives(ch, client, *laser)
+            self._take_ff(ch, client, laser, piezo, cc, tok, settle)  # (a nudge: no more than a trim moves it)
+            v, *got = perform(client, laser[1], ("get", (piezo,) + FOLLOW_READ + (cc,)))
+            with self.lock:
+                ch.ff_asked = False
+                if ch.token != tok or ch.state != "on" or not ch.lock.active or ch.sls.on or ch.cc != cc or not _num(v):
+                    return
+                old, ch.follow, ch.follow_note = ch.follow, self._follow_from(ch, v, got), ""
+                if ch.follow is not None and old is not None and old.tuning:
+                    ch.follow.tune(v, time.monotonic(), act=got[2])
+
+        def failed(exc):
+            with self.lock:
+                ch.ff_asked = False
+
+        self._controller(ch.device).submit(job, failed)
 
     # ---------------------------------------------------- GUI-facing actions
     def toggle(self, n: int):
@@ -1787,7 +1987,7 @@ class Engine:
             ch.state, ch.message = "engaging", ""
             ch.token += 1
             ch.guard.reset()
-            ch.follow, ch.follow_note = None, ""
+            ch.follow, ch.follow_note, ch.ff_left = None, "", ""
             tok, key, laser, params, on_dac = ch.token, ch.device, ch.laser, ch.lock.p, ch.dac
             ff_ao = ch.ff_ao if ch.dac and ch.ff_ratio else None
             follow = not on_dac and ch.hop.enabled  # (its current moved along with its piezo, as its feedforward does
@@ -1801,6 +2001,8 @@ class Engine:
                 except DecopError:
                     unit = "V"
                 ff0 = client.get_float(f"laser{ff_ao}:{ACTUATOR}") if ff_ao is not None else None
+                if follow and unit.strip().lower() in ("v", "") and params.v_min <= v <= params.v_max:
+                    self._take_ff(ch, client, (key, laser), piezo, cc, tok)  # (its feedforward off, locked)
                 got = perform(client, laser, ("get", FOLLOW_READ + (cc,))) if follow else None
                 with self.lock:
                     if ch.token != tok:
@@ -1897,13 +2099,14 @@ class Engine:
         ch.lock.disengage(message)
         ch.state, ch.message = "off", message
         ch.token += 1
-        ch.resume = False
+        ch.resume, ch.ff_left = False, ""
         ch.guard.reset()
         ch.pending, ch.look_why, ch.look_due = None, "", ""
         self._release(ch)
         c = self.controllers.get(ch.device)
         if c is not None:
             c.cancel(ch.param)
+        self._give_ff((ch.device, ch.laser))  # (its DLC pro's feedforward on again, if this program had it off)
 
     def _unfollow(self, ch: Channel):
         """Its current moved along with its piezo no more (its last write on its way dropped, as its piezo's is)."""
@@ -2037,6 +2240,7 @@ class Engine:
         ch.device, ch.offset, ch.message = None, None, ""
         ch.piezo, ch.cc, ch.scan_out, ch.unit = ACTUATOR, CURRENT, None, "V"
         ch.ff_ao, ch.ff_ratio, ch.ff0 = None, 0.0, None
+        ch.ff_left = ""
         ch.current = ch.current_set = ch.cavity_on = ch.seed = ch.lasing = ch.shg_level = None
         ch.cavity_txt = ch.shg_txt = ch.seed_name = ""
         ch.shg_hist.clear()
@@ -2171,6 +2375,11 @@ class Engine:
                 if mine():
                     ch.current = v
 
+        def on_ff(v):
+            with self.lock:
+                if mine():
+                    self._ff_polled(ch, v)
+
         def on_cavity(v):
             with self.lock:
                 if mine():
@@ -2201,6 +2410,7 @@ class Engine:
         hop = ch.hop
         for param, cb, kind, on in ((ch.cc, on_current_set, "float", hop.enabled),
                                     (CURRENT_ACT, on_current, "float", hop.enabled),
+                                    (feedforward.ON, on_ff, "bool", hop.enabled),
                                     (CAVITY_LOCK, on_cavity, "bool", hop.enabled and hop.cavity),
                                     ("dl:lock:state-txt", on_txt, "str", hop.enabled and hop.cavity),
                                     (SHG_STATE, on_shg, "str", hop.enabled and hop.shg),
@@ -2717,6 +2927,7 @@ class Engine:
             ch.watching = True
             self.dirty = True
         ch.upkeep_t = time.monotonic()
+        ch.ff_left = ""  # (its DLC pro's feedforward, polled on, is looked at anew: _ff_polled)
         ch.trim_moved, ch.trim_said, ch.trim_last = 0.0, "", None
         hop = ch.hop
         if hop.enabled and ch.device and not ch.dac and not hop.optimum:  # (as on a laser its DLC pro locks: its
@@ -2728,11 +2939,10 @@ class Engine:
                 w.wake()
 
     HOP_MHZ = 1000.0  # MHz: a slave read this far from its beat point (two readings in a row) has hopped (or 0.4 of
-    #                   its mode spacing, once known, and HOP_MIN at least)
+    #                   its mode spacing, once known: Recenter.hop_size)
 
     def _hop_mhz(self, ch: Channel) -> float:
-        spacing = ch.hop.spacing
-        return max(HOP_MIN, 0.4 * spacing) if spacing else self.HOP_MHZ
+        return Recenter.hop_size(ch.hop.spacing) if ch.hop.spacing else self.HOP_MHZ
 
     def _follows(self, ch: Channel) -> bool:
         """Its setpoint is its beat point (its master's reading plus the beat), not its own."""
@@ -4017,13 +4227,13 @@ class Engine:
     def _hop_jump(self, ch: Channel) -> float:
         """MHz: off its target by this much, a few readings in a row all in one place, a laser this program locks to
         the wavemeter has hopped, without the grace's wait (modehop.Guard): two fifths of what its modes are apart
-        (its model's, else as its recoveries learned), HOP_JUMP at least. 0 (the grace, as ever) for a laser its DLC
-        pro locks to a cavity: its lock may be catching it again."""
+        (its model's, else as its recoveries learned: Recenter.hop_size), HOP_JUMP at least. 0 (the grace, as ever) for
+        a laser its DLC pro locks to a cavity: its lock may be catching it again."""
         if ch.hop.cavity:
             return 0.0
         model = ch.laser_model() if ch.model_dict is not None else None
         spacing = model.ext.spacing * 1e3 if model is not None else ch.hop.spacing
-        return max(0.4 * spacing, self.HOP_JUMP)
+        return max(Recenter.hop_size(spacing), self.HOP_JUMP)
 
     def _start_recovery(self, ch: Channel, why: str, quick: bool = True, budget: bool = True, relock: bool = False,
                         urgent: bool = False, keep: dict | None = None):
@@ -4071,18 +4281,24 @@ class Engine:
             ch.borrowed = True
             self._switch(ch, True)
         tok, key, laser, cavity = ch.token, ch.device, ch.laser, hop.cavity
+        take = not ch.upkeeping  # (its DLC pro's feedforward off while it is recovered; an upkeep leaves it as it is)
+        if take:
+            ch.ff_left = ""
         log.info("channel %d: %s, recovering", ch.n, why or "recenter")
 
         def job(client):
             p = f"laser{laser}:"
             piezo, cc = self._drives(ch, client, key, laser)  # (what its scan drives now)
+            # (asked even if it is to be relocked whatever it says: a DLC pro without a lock says so here, before
+            # anything is touched)
+            locked = cavity and (client.get_bool(p + CAVITY_LOCK) or relock)
+            if take:  # (urgent, it does not lase: whether its current steps by the switch is not waited for)
+                self._take_ff(ch, client, (key, laser), piezo, cc, tok, 0.0 if urgent else feedforward.SETTLE,
+                              nudge=not cavity)
             i0 = client.get_float(p + cc)
             a0 = client.get_float(p + CURRENT_ACT)
             clip = client.get_float(p + "dl:cc:current-clip")
             v0 = client.get_float(p + piezo)
-            # (asked even if it is to be relocked whatever it says: a DLC pro without a lock says so here, before
-            # anything is touched)
-            locked = cavity and (client.get_bool(p + CAVITY_LOCK) or relock)
             with self.lock:
                 if ch.token == tok:
                     self._begin_when_read(ch, (i0, a0, clip, v0, locked, quick, c), urgent)
@@ -4180,7 +4396,7 @@ class Engine:
         rec = Recenter(hop, i0, v0, i_lo, i_hi, v_lo, v_hi, cavity=locked, quick=quick, shg=hop.shg, act_offset=off,
                        i_top=i_top, i_clip=clip, ref=ref, upkeep=ch.upkeeping, model=model, target=ch.f_set,
                        keep=ch.keeping, policy=policy, memory=self._memory(ch) if policy is not None else None,
-                       stays=None if ch.upkeeping else ch.stays)
+                       stays=None if ch.upkeeping else ch.stays, ff=self.ff_off(ch))
         io = _HopIO(self, ch, controller)
         runner = Runner(rec, io, time.monotonic(), timeout=rec.timeout, finished=lambda r: self._recovery_done(ch, r),
                         clock=time.monotonic)
@@ -4464,9 +4680,10 @@ class Engine:
             "why": ch.hop_why or "recenter now", "ok": r.state == "done", "outcome": outcome,
             "took_s": round(r.now - ch.hop_t, 1), "i_window": [round(rec.mA(rec.i_lo), 4), round(rec.mA(rec.i_hi), 4)],
             "i_top": round(rec.mA(rec.i_top), 4), "v_window": [rec.v_lo, rec.v_hi], "seed": ch.seed,
-            "ref": [round(rec.v_ref, 4), round(rec.mA(rec.i_ref, rec.v_ref), 4)],
+            "ref": [round(rec.ref_was[0], 4), round(rec.mA(rec.ref_was[1], rec.ref_was[0]), 4)],
             "optimum": [ch.hop.opt_i, ch.hop.opt_v, ch.hop.opt_shg, ch.hop.opt_t] if ch.hop.optimum else None,
-            "kv": rec.kv, "ff": rec.ff, "unit": ch.unit, "write_s": round(r._lat, 4), **rec.record,
+            "kv": rec.kv, "ff": rec.ff, "ff_off": rec.ff_off, "unit": ch.unit, "write_s": round(r._lat, 4),
+            **rec.record,
             "notes": [[None if t is None else round(t - r.started, 1), text] for t, text in rec.record["notes"]],
         }
         if self.log_path:
@@ -4493,7 +4710,7 @@ class Engine:
                 return
             ch.setup = None
             key, laser, hop, lp, ff, on_dac = ch.device, ch.laser, ch.hop, ch.lock.p, ch.ff_ao, ch.dac
-            wlm = self._channel_report(ch)
+            wlm, taken = self._channel_report(ch), self.ff_off(ch)
             model = ch.model_dict if ch.laser_model() is not None else None
 
             def job(client):
@@ -4501,7 +4718,7 @@ class Engine:
                     report = client.report(laser, ff) + [("info", f"lock: {lp.v_min:g} … {lp.v_max:g} V, at most "
                                                                   f"±{lp.excursion:g} V from where it locked")]
                 else:
-                    report = setup_report(client, laser, hop, lp, model) + wlm
+                    report = setup_report(client, laser, hop, lp, model, taken) + wlm
                 with self.lock:
                     if ch.device == key:
                         ch.setup = report
@@ -4774,6 +4991,10 @@ class Engine:
             cfg["channels"] = {str(n): ch.to_config() for n, ch in sorted(self.channels.items())}
             cfg["known_devices"] = list(self.known)
             cfg["dac"] = self.dacs.to_config()
+            cfg["ff_taken"] = [{"device": device, "laser": n, "factor": factor}
+                               for (device, n), factor in self.ff_taken.items()]
+            if not cfg["ff_taken"]:
+                del cfg["ff_taken"]
             if self.reference is not None:
                 cfg["reference"] = self.reference.to_config()
             else:

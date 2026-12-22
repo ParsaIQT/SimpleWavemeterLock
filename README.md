@@ -146,7 +146,9 @@ offset = offset_at_engage − (P·e + I·Σe)
   the laser push it away from the setpoint, faster and faster: for its first 100 readings, a lock
   watches for that (the error, one sign all the while, grown gradually from its smallest by 30 MHz,
   and by as much as it was then, up to 300 MHz, while the offset moved the way the gains would
-  bring it back; a jump is a hop, not that). Caught at it, it goes back to where the error was
+  bring it back, and in proportion to how far it moved; a jump is a hop, not that, and so is a laser
+  on two modes, read now here, now there, whatever the offset does: on 4 December our 739 nm laser's
+  gains, right as they were, were reversed for that). Caught at it, it goes back to where the error was
   smallest, **reverses its gains** (kept: *Lock settings…* shows them) and locks; the row says
   *gains reversed by the lock: it ran away*, its tooltip and the console how far it went. Running
   away again with its gains reversed, the laser does not follow that offset as the wavemeter sees
@@ -163,28 +165,44 @@ offset = offset_at_engage − (P·e + I·Σe)
   DLC pro while the laser is locked, the laser is unlocked within a second (what the lock writes would
   set something else from then on): switch it with the lock off. *Check setup…* says which it uses.
   In `--sim`, the 423 nm laser's scan drives its current.
-* **Its current, as the lock tunes it**: with mode-hop recovery on and the DLC pro's feedforward on
-  (`feedforward-factor` mA/V), the lock moves the current along with the piezo **while it tunes the
-  laser to a new setpoint** (the setpoint moved, or the laser engaged more than 100 MHz from it),
-  by what the feedforward does not do: on a DL pro whose piezo the scan's offset moves, its scan
-  off, the feedforward follows the scan alone and adds nothing (the lab's 493 and 650 nm lasers),
-  so the lock moves the current by the whole factor, as a working feedforward would. The band of
-  current a mode lases over moves with the piezo (the 493's by some 0.47 mA a volt), so tuned
-  without its current a laser hops a few GHz along: by its model, the 493 hops 2 GHz up or 3 GHz
-  down with its current kept, and gets 8 GHz either way with it following at −0.47 or −0.6 mA/V.
-  Once the laser is within 10 MHz of its new setpoint for 5 readings (or a minute on), the current
-  is left where it is. **Not while it holds the laser on its setpoint**: what the piezo makes up
-  for there is the cavity's length drifting (temperature, air pressure), which leaves where the
-  mode lases as it was, at the same current: by the 493's model, its cavity drifting with the
-  current kept, it does not hop in 30 GHz; with the current following the piezo, it hops after
-  1.4 to 3 GHz. Whether the feedforward adds anything is seen at the lock's first 0.1 mA's worth
-  of piezo move (its measured current read again) unless its recoveries saw it already, and kept
-  for them. The current stays within the recovery's window (widened to where it was, never
-  pulled into it) and below `current-clip`; the row says *following its piezo* while it does,
-  and its tooltip what it did. A current set by hand meanwhile is followed from where it was
-  set, and the lock's own writes are never taken for a hand's (which would stand the hop guard
-  down). With a feedforward that does act on the scan's offset, the lock leaves the current to
-  it.
+* **Its DLC pro's feedforward** from the piezo to the current (`feedforward-factor` mA/V), with mode-hop
+  recovery on: **read when this program begins to hold the laser or to recover it, switched off for as
+  long as it does, and on again, as it was, once it lets the laser go**. Nothing to set by hand. A
+  feedforward is made for scanning: as the piezo tunes the laser to other frequencies, the band of
+  current its mode lases over moves along (the 493's by some 0.47 mA a volt), and so should its current.
+  Held on one frequency, that band stays where it is, while the piezo makes up for the cavity's length
+  drifting (temperature, air pressure); the feedforward then carries the current out of it. The 739 nm
+  laser's did, on 22 December: its piezo went up 1.8 V overnight, and its current down 0.25 mA with it,
+  off the low end of its mode. (By the 493's model, its cavity drifting with the current kept, it does
+  not hop in 30 GHz; with the current following the piezo, it hops after 1.4 to 3 GHz.)
+  * **It is not the same on every DL pro.** On that 739 nm one it moves the set current itself: switched
+    off, the current stays where it is. On the lab's 493 and 650 nm ones, whose piezo the scan's offset
+    moves, it follows the scan alone and adds nothing: seen to (by the lock or a recovery), it is left on.
+    One that adds to the *measured* current would make it step when it is switched off: so the measured
+    current is read before and after, and a step is put back by the set current (not what it moves by
+    itself: nothing is put back on a laser an SLS PLL holds, whose fast output acts on it). With the two more than
+    0.3 mA apart, that step may be a big one: then a nudge of the piezo (0.05 V and back) shows first
+    whether the feedforward moves the set current itself, and if not, it is left on. The row's tooltip and
+    *Check setup…* say which it is, and why where it is left on; the console says each switch.
+  * Its factor is only read, never written. Switched on at the DLC pro meanwhile, it is switched off
+    again. Which ones are off is kept in the settings (`ff_taken`): a program that was killed switches
+    them on again on its next start; closed as usual, it does so before it ends.
+  * **A laser its DLC pro locks to a cavity** keeps its feedforward while it is only watched: it is off
+    while a recovery has the laser (from the second one on: the first sees what it does). A laser with
+    mode-hop recovery off is left as it is, whatever locks it.
+* **Its current, as the lock tunes it**: with that feedforward off, or doing nothing, the lock moves the
+  current along with the piezo itself, by the same factor, **while it tunes the laser to a new setpoint**
+  (the setpoint moved, or the laser engaged more than 100 MHz from it). Tuned without its current a
+  laser hops a few GHz along: by its model, the 493 hops 2 GHz up or 3 GHz down with its current kept,
+  and gets 8 GHz either way with it following at −0.47 or −0.6 mA/V. Once the laser is within 10 MHz of
+  its new setpoint for 5 readings (or a minute on), the current is left where it is: **not moved while
+  the lock holds the laser on its setpoint** (above). A feedforward left on: what it adds is seen at the
+  lock's first 0.1 mA's worth of piezo move (its measured current read again) unless its recoveries saw
+  it already, and kept for them; the lock does the rest. The current stays within the recovery's window
+  (widened to where it was, never pulled into it) and below `current-clip`; the row says *following its
+  piezo* while it does, and its tooltip what it did. A current set by hand meanwhile is followed from
+  where it was set, and the lock's own writes are never taken for a hand's (which would stand the hop
+  guard down).
 * The lock is bumpless: it reads the present offset when you engage. Each reading
   moves the offset by at most *Max step* (0.25 V). The lock unlocks itself and
   says why if any of these happens:
@@ -520,20 +538,21 @@ laser's model if it has one; else a map), unless you have a reason.
   *Lasing*), and never above the controller's own `current-clip`. The set current usually
   differs from the measured one (a current offset, feedforward from the piezo, …): a recovery
   writes the set current, offset by the difference it finds when it starts, and every current
-  it shows is measured. With the DLC pro's **feedforward** on, the piezo moves the current too
-  (`feedforward-factor` mA/V): the window, and the floor kept above where the laser stopped
-  lasing, are on the measured current wherever the piezo goes (the set current follows), and
-  no piezo move changes the measured current by more than 0.2 mA at once. **Unless it does
-  not**: on a DL pro whose piezo the scan's offset moves (its scan off), the feedforward follows
-  the scan alone and adds nothing, whatever its factor (the lab's 493 and 650 nm lasers). So a
-  recovery sees which at its first piezo move (a step of 0.1 mA's worth, the measured current
-  read before and after), reckons the current by what it saw from then on, and keeps that for
-  the next (*Check setup* says it). Where it adds nothing, the recovery moves the current along
-  itself as it tunes the piezo, by the factor set: as the feedforward is meant to, keeping a mode
-  that holds over a narrow range of current on it as the piezo moves it. Before this, recoveries
-  took the factor at its word: on the 493 nm laser on 27 October each volt of piezo moved its
-  current 0.6 mA from where they reckoned it (3.2 mA above its window once), and one that failed
-  could not put the piezo and current back. A current found
+  it shows is measured. The DLC pro's **feedforward** is off for the recovery (see *The lock*), so no
+  piezo move changes the current by itself: the recovery moves it along, by the same factor, where the
+  piezo tunes the laser to another frequency (the band of current a mode holds over goes with its
+  frequency), and leaves it where the piezo only makes up for something else. Where it is left on (a
+  DLC pro that will not switch it; a laser its DLC pro locks, at its first recovery), the piezo moves the
+  current too: the window, and the floor kept above where the laser stopped lasing, are on the measured
+  current wherever the piezo goes (the set current follows), and no piezo move changes the measured
+  current by more than 0.2 mA at once. **Unless it does not**: on a DL pro whose piezo the scan's offset
+  moves (its scan off), the feedforward follows the scan alone and adds nothing, whatever its factor (the
+  lab's 493 and 650 nm lasers). So a recovery sees which at its first piezo move (a step of 0.1 mA's
+  worth, the measured current read before and after), reckons the current by what it saw from then on,
+  and keeps that for the next (*Check setup* says it). Before this, recoveries took the factor at its
+  word: on the 493 nm laser on 27 October each volt of piezo moved its current 0.6 mA from where they
+  reckoned it (3.2 mA above its window once), and one that failed could not put the piezo and current
+  back. A current found
   **outside** its window when a recovery starts (left high where a laser that had stopped
   lasing lased again, say) is brought into it first: from above slowly, asking every 0.2 mA
   whether it still lases, and on down, as by hand, until the SHG sweep is single-mode.
@@ -553,9 +572,10 @@ laser's model if it has one; else a map), unless you have a reason.
   on target again, as ever). A laser its DLC pro locks keeps the 2 s: its lock may be catching it again.
 * **Method**: how it finds a mode on target. **Catch** (the default with an SHG stage), as you
   would by hand: back onto the right mode, the one it was on target on before it hopped, by the
-  current (up, then down a step at a time until its SHG peak is back; for a laser with nothing but
-  the wavemeter to go by, until it is on it, and then parked in the middle of where the mode holds:
-  see *The catch with the wavemeter alone*), then the piezo onto the target. **Walk**: single mode first, then the piezo slowly onto the target on whatever mode that
+  current: up, then slowly down, and left at the highest at which the laser is on that mode with a clean
+  SHG signal (with nothing but the wavemeter to go by, in the middle of where the mode holds: see *The
+  catch with the wavemeter alone*); then the piezo onto the target. **Walk**: single mode first, then
+  the piezo slowly onto the target on whatever mode that
   is, keeping an eye on the mode in the SHG cavity and trimming the current when it gets worse
   (the catch falls back on it when the right mode cannot be had). **Map**: sweep the current over
   its window, up and down, and pick the mode that holds best. **Model** (the default without an SHG
@@ -566,8 +586,8 @@ laser's model if it has one; else a map), unless you have a reason.
 * **Catch**: *its SHG peak within 10 % of the optimum's; 3 goes, then from where it was last on
   target (else the optimum's piezo voltage) ± 30 V* (0 V: no tries elsewhere; the piezo may go that
   far for them, inside the lock's offset limits, whatever *Piezo moves at most* says).
-* **Reset**: *after a hop, first: piezo and current to nominal, up 3 mA, down 1 mA at a time to
-  + 1 mA, then a step at a time; 2 times* (with an SHG stage; 0 mA: no reset). See *The catch* below.
+* **Reset**: *after a hop, first, as by hand: current up 3 mA, down 1 mA at a time to + 1 mA, then a
+  step at a time; 2 times* (with an SHG stage; 0 mA: no reset). See *The catch* below.
 * **Top of its mode**: *its SHG signal dipping: down 0.001 mA at a time, kept 0.02 mA below; looked
   for every 0 min, locked*. The first two are for easing the current off the top of its mode after a
   relock (0.000: not), the last for the **upkeep** (0 min, the default: never). See *Off the top of
@@ -576,9 +596,10 @@ laser's model if it has one; else a map), unless you have a reason.
   current trimmed, slowly, its locks on, until it is back up, and 0.05 mA further*. Unticked as it
   comes. See *Kept off the edge of its mode* below.
 * **Look for the edges of its mode on the way (as before December)**: unticked as it comes. See
-  *Gently* below. Ticked: its current parked at the top end of its mode, its margins checked by stepping
-  its current, every SHG peak read under the catch's bar trimmed for, a keeping's probes twice and four
-  times as far if the first does not tell.
+  *Gently* below. Ticked: its current brought up from nominal until its SHG peak falls and two steps
+  back (not down onto its mode from above), its margins checked by stepping its current, every SHG peak
+  read under the catch's bar trimmed for, a keeping's probes twice and four times as far if the first
+  does not tell.
 * **Sweeps ramped steadily, read on the way; no write moves the current more than 0.02 mA, the piezo
   0.1 V** (unticked as it comes: tick it for one laser first). See *Ramps, not steps* below.
   Unticked: a step at a time, a reading after each, every move in writes of 0.2 mA at most (the
@@ -649,11 +670,18 @@ back does not start it again: it needs a good deal more current first. What tell
   3.5 mA up, and each recovery after failed from there). That sweep is one that is not single-mode:
   parking the current high, the top of its mode, backed off from. The wavemeter has nothing to read
   when it does not lase: whenever it has no valid reading of the laser after a move, the SHG sweep
-  is asked.
+  is asked. **Flat, nothing on the wavemeter, but its seed power as usual** (nine tenths of it at
+  least): between two of its modes a laser runs on both for a step or two, or on many, all its light
+  there and nothing narrow in it. That is not taken for not lasing: the current goes on down, and a step
+  further the laser is on one mode again. Only with nothing seen of it to the end of a whole way down,
+  and its sweep flat there, does it not lase after all. (In two months of the 739 nm laser's records it
+  was said not to lase 11 times this way, its seed power 0.97 of its usual at least each time. The last,
+  on 22 December, raised the lowest current it was allowed to above the mode it runs on, and left it 2 mA
+  high, multimode and unlocked.)
 * **its TA's seed power** (TA pro, TA-SHG pro): below half of what it is while the laser lases on
   target (learned as it is watched), and below the TA's own `power-min` in any case, it is not
   lasing. The broadband light of a laser that does not lase can keep the seed power well up,
-  though, so with an SHG stage the sweep has the last word.
+  though, so with an SHG stage the sweep has the last word (where it is flat, as above).
 
 Not lasing, at once, without asking, even if its wavemeter channel is switched off (the TA switches itself off after its
 `power-min-shutdown-delay` with too little seed):
@@ -665,7 +693,9 @@ Not lasing, at once, without asking, even if its wavemeter channel is switched o
 2. it comes back down to nominal **slowly**, 0.5 mA/s or as fast as an SHG sweep a step allows,
    asked every 0.2 mA whether it still lases;
 3. if it stopped lasing on the way somewhere it had been seen lasing, it is never let that low again
-   in this recovery (half a mA above where it stopped): up once more, and down only that far.
+   in this recovery (half a mA above where it stopped, but never so high that the currents it ran at
+   are out of reach: 0.2 mA below them at most): up once more, and down only that far;
+4. on its right mode again, its current is parked as by hand (see *The catch*), not left at nominal.
 
 **Stopped lasing far up (or down) the piezo**, more than 5 V from where the recovery began (the
 catch's try from where it was last on target ± 30 V, say): that far, its feedback can fade, and it
@@ -822,10 +852,10 @@ wide where it runs) three days of records showed what the rest cost: 14 recoveri
 right mode, single-mode, within some 6 s of the hop, and three of those then ended ten minutes later with
 no recovery at all; a hundred trims of its current and 53 parkings at the top end of its mode on the way.
 
-* **On its right mode, single-mode and on target, it is left as it is.** Its current is not parked at
-  the top end of its mode (up until its SHG peak falls, and back two steps), and its margins are not
-  tested by stepping its current half a mA either way: a narrow mode hops for either, and does not come
-  back.
+* **On its right mode, single-mode and on target, it is left as it is.** Its current is not moved to
+  the top end of its mode, and its margins are not tested by stepping its current half a mA either way: a
+  narrow mode hops for either, and does not come back. (*Recenter now*, by hand, does set its current: as
+  you would, below.)
 * **A sweep that looks single-mode is taken at its word.** One sweep reads a narrow SHG peak's height
   to a third only (Sirius's read 0.61 to 1.04 of the optimum's in one place, its signal locked 0.93 to
   0.96 each time); its area and its side peaks tell. A peak read under *Catch … % of the optimum's* is
@@ -833,13 +863,16 @@ no recovery at all; a hundred trims of its current and 53 parkings at the top en
 * **Its SHG cavity locked with three quarters of the optimum's signal is a laser recovered.** It is
   handed back, and the row says how much (*take the optimum again* if that is how it runs now). On 5
   December a laser on target at 0.88 of an optimum two days old was thrown away for not being 0.9.
-* **The reset goes back where it ran.** The piezo to where it was last on target, and the current to
-  what it ran at there (not the optimum's current at that piezo voltage: its mode's place in the
-  current goes with the piezo, and Sirius's keepings had moved it 0.3 mA).
+* **The current is set coming down, as by hand**, and left at the highest at which it is on its mode with
+  a clean SHG signal. The low end of a mode is the one to keep away from: off it the laser jumps far away,
+  or stops lasing, at once, and has to be taken up and down again; off its top end its SHG peak falls and
+  a second and third come up first. So the reset begins above both the optimum's current and what it ran
+  at last, comes down a step at a time with the SHG cavity's sweep looked at after each, and stops where
+  the sweep is clean, two steps in; its other edge is not looked for. (Until 22 December it went back to
+  what it had run at last. That day this was the current it had just hopped from, sunk overnight by its
+  feedforward: 70.36 mA, the low end of a mode it runs on up to 70.69.)
 * **The piezo onto the target as by hand**: far away in moves of two *Walk* steps, then six tenths of
   what is left each time, and the last of it whole: slower towards the end.
-* **Caught coming down**, it is at the top edge of its mode: two steps further in, no more; its other
-  edge is not looked for.
 
 Ticked, all is as it was before (the older tests run so).
 
@@ -868,7 +901,8 @@ Where to, each time:
   laser's settings, shown under *Learned*); with nothing kept yet, one step: the way its model reads
   the hop if it has one (the hop a rising current makes: down), else back the way the current came
   (come to going up, the chip goes on warming to it for a while, as if the current were still rising),
-  else down.
+  else, with an SHG stage, away from the end of its mode it hopped off: a laser that jumped up in
+  frequency had too little current for its mode, so up; one that went down, too much, so down. Else down.
 * **After that, by its stays.** The place it stayed longest is the best so far. A side of it not
   tried yet: a step beyond. Both sides tried: half way to the neighbour that stayed longer. So it goes
   on the way its stays get longer, turns round where they get shorter, and halves its step between two
@@ -909,7 +943,10 @@ proportionally longer if the wavemeter reads it less often.
    those readings), and the note says by how much.
 
 **The catch**, as you would by hand (the default with an SHG stage; for a master whose next
-mode is close by, 4 pm at 739 nm, and drops onto it):
+mode is close by, 4 pm at 739 nm, and drops onto it): the current up, then slowly down watching the SHG
+cavity's sweep, and left at the **highest current at which the laser is on its right mode with a clean SHG
+signal** (*clean*: its SHG peak within 10 % of the optimum's, or its sweep single-mode by its look). What it
+does otherwise with *Look for the edges of its mode on the way* ticked is said at the end.
 
 1. **On the right mode?** The right mode is the one the laser was on target on before it hopped.
    Where it should be now is where the laser was last on target as it should be (watched: the
@@ -919,33 +956,31 @@ mode is close by, 4 pm at 739 nm, and drops onto it):
    a hop, but not where its cavity lock was taken over: it is then wherever the lock's own share
    or a recovery before left it, and 2 GHz is guessed; the 739 nm master's Relock on 28 October
    began 10 GHz off, where a failed recovery had left it, and caught a neighbour 2 GHz off for its
-   right mode). On it, with its SHG peak
-   within 10 % of the optimum's (a lock that caught a wrong peak, or keeps losing it): its current
-   is **parked at the top end of where the mode is at its best** all the same, as by hand (up 0.1
-   mA at a time while the peak stays at its best, then two steps back, but never lower than it
-   was), then the piezo onto the target (step 5), and relocked. Its feedforward takes the current
-   down as the piezo drifts up, relock after relock: left alone, the current ends up near the
-   bottom of its mode, where the cavity lock will not hold and the SHG looks worse, the laser
-   still on the right mode (the 739 nm one sat at 57.9 mA on 23 October, its optimum 58.24 mA, its
-   mode single up to about 58.2–58.3 mA, multimode above, as the catch's sweeps showed). The note
-   says so: *on the right mode: the current to the top end of where it is at its best, … → … mA*.
+   right mode). A jump of more than 30 GHz went to another of its chip's modes, and is never taken for a
+   spacing (the 739 nm one's of 6350 GHz were, from 8 December on: anywhere within 1800 GHz was then its
+   right mode, and no hop to a next mode was seen as one), nor is more than 2 GHz ever needed for a hop.
+   On it, its sweep clean: its current is left as it is, only the piezo goes onto the target (step 5), and
+   it is relocked. *Recenter now*, by hand, and a laser that had stopped lasing, **have the current parked
+   as by hand** all the same: up five steps at a time until the sweep is not clean any more (a second mode
+   beginning, or the next one down), and slowly down onto the mode again, as in 2. The note says so
+   (*parked as by hand: the current 70.38 → 70.64 mA, by way of the top end of its mode*).
 2. **Reset**, as you would by hand, when it is not on the right mode: the piezo to **where it was
-   last on target** as it should be (within the last 15 minutes; else to the optimum's voltage), then
-   the current to **3 mA above** the optimum's, down **1 mA at a time** to 1 mA above
-   it, and on down **0.1 mA at a time** to the optimum's, a reading each (each write still 0.2 mA at
-   most). Coming from that far above, it lands on its right mode there, as a rule, even when nothing
-   within its window would bring it back: its modes can hold on far longer one way than the other
-   (hysteresis), and a dip of the current puts it on one that holds over the whole window (record 84:
-   three goes up to the top of its window, 0.7 mA up, and down found nothing). On it (its SHG peak
-   within 10 % of the optimum's): on as ever, its current to the top end of where the mode is at its
-   best (as in 1), the piezo onto the target (step 5), relocked; the summary says *back on its right
-   mode by a reset*. Not: again (**2 times**), then the goes. The current may go the 3 mA above the
-   optimum's for it (within the 5 mA a laser that stopped lasing may go; *Check setup…* says if it
-   would go further). The piezo's tuning is measured first if not known and the piezo goes elsewhere
-   (it tells where the right mode is there). In the simulator, over 37 random masters whose modes hold
-   on far longer going up than going down, hopped onto the next mode by a dip of the current: all 37
-   back on their right mode with the reset (also with the feedforward on and the optimum taken 2.4 V
-   lower), 3 with the goes alone (the others had the mode they were on walked onto the target).
+   last on target** as it should be (within the last 15 minutes; else to the optimum's voltage), the
+   current **3 mA above** the optimum's (above what it ran at last, if that was higher), down **1 mA at a
+   time** to 1 mA above it, and on down **a step at a time** (0.1 mA as it comes: *Trim and map in steps
+   of*), a reading each, and wherever it is on the right mode the SHG cavity's sweep: until that is
+   **clean**. Two steps further in, its sweep clean there too, and there it stays. (On its right mode with
+   a clean sweep already where the slow part begins: up first until it is not, so as to come onto the
+   mode from above.) It goes no lower than 0.2 mA below what it ran at, or the optimum's, whichever is
+   lower: the low end of the mode is not the way to go. Then the piezo onto the target (step 5), relocked;
+   the summary says *back on its right mode by a reset*. Not caught so: again (**2 times**, the slow part
+   from three times as far above), then the goes. Coming from that far above, it lands on its right mode,
+   as a rule, even when nothing within its window would bring it back: its modes can hold on far longer
+   one way than the other (hysteresis), and a dip of the current puts it on one that holds over the whole
+   window (record 84: three goes up to the top of its window, 0.7 mA up, and down found nothing). The
+   current may go the 3 mA above the optimum's for it (within the 5 mA a laser that stopped lasing may
+   go; *Check setup…* says if it would go further). The piezo's tuning is measured first if not known
+   and the piezo goes elsewhere (it tells where the right mode is there).
    **Why not the optimum's piezo voltage**: its cavity drifts, and the piezo makes up for it (a
    relock walks it; the DLC pro's lock adds its own share), while what picks the mode (its chip, its
    grating) does not move with the piezo: its right mode is at its best where the piezo has been
@@ -957,30 +992,38 @@ mode is close by, 4 pm at 739 nm, and drops onto it):
    up, and relocked. In the simulator, such a master (its selection
    not moving with the piezo) with its optimum 5 V stale: from the optimum's voltage both resets and
    all nine goes missed; from where it was last on target, the first reset caught it.
-3. **Catch it.** The current goes up to the top of its window, quickly, then down **0.1 mA at a
+3. **Catch it.** The current goes up to the top of its window, quickly, then down **a step at a
    time**, a reading each. Where the laser is on the right mode, the SHG cavity's sweep is looked
    at too: its **SHG peak**, the tallest resonance (its true height, between samples: what the
-   SHG cavity locked would show), within **10 %** of the optimum's signal locked, it is caught.
-   Then on down while the peak still grows, to where the mode is at its best, and back up to the
-   top end of that, a step inside. Passed the right mode, or at the window's bottom: up again
-   and down once more, **3 goes** (each a third of a step from the last, so it sees other
-   currents).
+   SHG cavity locked would show), within **10 %** of the optimum's signal locked, or the sweep
+   single-mode by its look (one sweep reads a narrow peak's height to a third only) with the peak at
+   least half of it: caught. Two steps further in, as in 2. Passed the right mode, or at the window's
+   bottom: up again and down once more, **3 goes** (each a third of a step from the last, so it sees
+   other currents).
 4. **Not caught there?** The same from where it was last on target (else the optimum's piezo
    voltage) **+ 30 V**, then **− 30 V**.
    The right mode is elsewhere there, by as much as the piezo tuning says (it is measured first,
    if not known). Hysteresis can keep a laser off its mode wherever the current goes at one piezo
    voltage, and not at another. Where it stopped lasing (see *Lasing*), it is not tried again.
-5. **Walk back.** The piezo onto the target in 0.5 V steps, a reading and the SHG peak after
-   each. Every 4 steps the current is **parked high again**: up 0.1 mA at a time while the peak
-   stays at its best, then two steps back, at the top end of where the mode is at its best, as
-   the piezo moves the mode away from it. A peak falling below 90 % of the optimum's has the
-   current trimmed, up first, until it is back. A hop on the way: caught again from there.
-6. **On target**, its SHG peak within 10 % there: handed back. The SHG cavity's signal locked
-   must come within 10 % of the optimum's too; then the error signal's DC level is nulled and
-   the cavity locked.
+5. **Walk back.** The piezo onto the target, slower towards the end (*Gently*, above), a reading and the
+   SHG peak after each move, and the current along with it by the feedforward's factor, the feedforward
+   itself being off: which currents a mode holds over goes with its frequency. A sweep that is not clean
+   any more has the current trimmed, up first, until it is. A hop on the way: caught again, where the mode
+   will be on target. On target more than half a volt from where its current was parked, the current is
+   **parked again** there, as by hand (twice at most). Where coming down had not caught it (it was caught
+   30 V away, and walked back), it is not taken over the top end of its mode for that, for it would not
+   come back: up 0.1 mA at a time, no further than its sweep is clean, and two steps back.
+6. **On target**, its sweep clean there: handed back. The SHG cavity's signal locked must come within
+   10 % of the optimum's too (three quarters of it will do: *Gently*, above); then the error signal's DC
+   level is nulled and the cavity locked.
 
-*At its best*, parking high: the SHG peak no more than 15 % below what it read on the way (the
-middle of those readings, not the best, which noise puts too high) nor below 90 % of the
+With *Look for the edges of its mode on the way* ticked (**as before December**), the current is parked
+from below instead: a reset ends at the optimum's current (what it ran at last), and from there, or where
+it is if it is on the right mode, the current goes up 0.1 mA at a time while the peak stays at its best,
+then two steps back, never lower than it was; caught coming down, it goes on down while the peak still
+grows, and back up to the top end of that, a step inside; the walk back goes in 0.5 V steps, and every 4
+steps the current is parked high again. *At its best*: the SHG peak no more than 15 % below what it read
+on the way (the middle of those readings, not the best, which noise puts too high) nor below 90 % of the
 optimum's, and single-mode. A sweep reads the peak to a few per cent only (±7 % sweep to sweep on
 the 739 nm one): one that falls short is read again before it counts, here and wherever the
 catch compares the peak with the optimum's.
@@ -1049,16 +1092,16 @@ leaves (0.3 mA either way, the median), in half the readings (50 to 60, against 
    the wavemeter reads now one, now the other. A step that takes it the wrong way has its tuning
    measured again.
 
-   **Parked high first**, when the feedforward will take the current down on the way (as by
-   hand: walking the piezo, the current drops, towards where the laser stops lasing): the
+   **Parked high first**, where the feedforward could not be switched off and will take the current down on
+   the way (as by hand: walking the piezo, the current drops, towards where the laser stops lasing): the
    current goes up 0.1 mA at a time while the SHG sweep stays as good, until it changes (main
    peaks 5 % smaller, a second mode, or a hop), then two steps back, to where it showed no
    change. Whenever the walk has taken it 0.3 mA down from there, it is parked high again.
 4. **On target**, single-mode by the SHG sweep there: handed back.
 
-**A laser that is fine is only relocked** (by the walk; the catch parks its current at the top end
-of its mode's best first, above). If it is on target and single-mode when it is taken
-over (its lock was merely off, slipping, or on another peak; or you pressed *Recenter now*),
+**A laser that is fine is only relocked.** If it is on target and single-mode when it is taken
+over (its lock was merely off, slipping, or on another peak; or, by the walk, you pressed *Recenter now*:
+by the catch that sets its current as by hand, above),
 nothing is moved but the piezo onto the target, if it is not quite there: the current is never
 touched, not even to look either side of it (a laser close to where it stops lasing could stop),
 and step by step you are asked only to take it over and then to relock. Two modes of about equal
@@ -1070,7 +1113,7 @@ and the row says so (*SHG signal only … of usual*: a second mode whose peaks f
 in the sweep, or a weaker TA).
 
 **Off the top of its mode**, at every relock with an SHG stage, as you would by hand. At the top of
-its mode (parked there, or taken there by the feedforward as the piezo walks down), a second mode
+its mode (parked there, or taken there by a feedforward left on as the piezo walks down), a second mode
 begins and the SHG signal locked **dips** below what the mode gives: a warning that a hop comes next.
 So once its SHG cavity locks, a signal more than **3 %** below usual (or usual not known yet) has the
 current eased down **0.001 mA at a time** while the signal rises. Every 5 steps the middle of the
@@ -1078,16 +1121,19 @@ readings since is compared with its noise; deep in the dip, rising steeply, the 
 0.02 mA. When three looks in a row bring no more (or after 0.5 mA), it has levelled off: it is left
 **0.02 mA below** where it was back up (the first look within its noise of where it levelled off).
 Not rising at first: it was not dipping, and the current goes back where it was. The note says *off
-the top of its mode: its SHG signal dipping (… V), … back up at … mA (from … mA), and 0.02 mA more*.
+the top of its mode: its SHG signal dipping (… V), … back up at … mA (from … mA), and 0.02 mA more*. Put back, the
+current has its signal looked at again: gone (less than half of what it locked at, 2.5 s on), the laser
+hopped or lost its light on the way down, and it is caught again, not handed back (on 22 December a
+recovery did hand it back so, its signal 0.002 V, and called it relocked).
 In the simulator, relocked 0.03 to 0.12 mA over the top, it was handed back with 3 to 15 % of its
 power in a second mode without this; with it, single-mode, 0.02 to 0.11 mA below where the second
 mode begins. A laser whose signal locked is as usual is not touched.
 
 The walk does not need the current to go far from nominal, and the mode it ends on is the
 nearest one that reaches the target, not necessarily the one it was on before the hop. With
-the piezo's feedforward to the current set right, a mode stays centered as the piezo walks, and
-no trims are needed; but the measured current still moves with the piezo, which is what parking
-high is for.
+the current moved along with the piezo at the right rate (by the recovery, at the factor set; by the
+feedforward itself, where that is left on), a mode stays centered as the piezo walks, and no trims are
+needed.
 
 **The map** (the default without an SHG stage). Which way the current comes matters here: a
 mode, once lasing, holds on past the point where it
@@ -1512,8 +1558,8 @@ recovery does what you would do by hand:
 | By hand | Here |
 |---|---|
 | Unlock the master and the SHG, stop the master's scan | *Take over* |
-| After a hop, go back to a higher current and lower it once more until the SHG intra-cavity signal's maximum is within 10 % of the usual level at the optimum; if that fails a few times, the same from the optimum's PC ± 30 V | *the catch*: the current up, then down 0.1 mA a step until the laser is on the right mode and its SHG peak (the sweep's tallest resonance, its true height) is within 10 % of the optimum's signal locked; 3 goes, then from the optimum's scan offset ± 30 V |
-| Ramp the PC towards the target, every few steps adjusting the current up towards the top end of where the mode quality is still at its maximum, until centered | the piezo in 0.5 V steps, the SHG peak after each; every 4 steps the current up 0.1 mA at a time while the peak stays at its best, then two back |
+| After a hop, take the current up and ramp it down slowly, watching the SHG scan, to be at the highest current that is on the mode with a clean SHG signal (its maximum within 10 % of the usual level at the optimum; too low, the seed fails and it is up and down again; too high, the peak falls and a second and third climb); if that fails a few times, the same from the optimum's PC ± 30 V | *the reset, the catch*: the current up, then down a step at a time until the laser is on the right mode and its SHG sweep clean (the tallest resonance, its true height, within 10 % of the optimum's signal locked, or the sweep single-mode by its look), and two steps in; 2 resets and 3 goes, then from where it was last on target ± 30 V |
+| Ramp the PC towards the target, every few steps adjusting the current up towards the top end of where the mode quality is still at its maximum, until centered | the piezo onto the target, slower towards the end, the SHG peak after each move, the current along with it by the feedforward's factor; more than half a volt on, the current set again there, coming down |
 | Make sure the master is single-mode-ish before moving the scan offset, then move it slowly towards the target, watching the SHG sweep; trim the current when the mode loses quality | *the walk*: the SHG sweep after every trim and every 0.5 V of piezo, and at the operating point (the map: every map point, both ends of the margin check, and the operating point) |
 | Lock the SHG cavity | SHG scan off, `nlo:shg:lock:lock-enabled` on; the intra-cavity signal (`nlo:pd:shg-int:photodiode`) must come up, to within 10 % of the optimum's (the catch), or at least 80 % of its usual locked (learned while the laser runs, else what it was when the recovery began): if not, the master is not single-mode, and it is caught (the current trimmed) again, once; then it is handed back all the same, and says so |
 | Start the master's scan, bring the right cavity peak into it, show the lock points, pick it in the XY display (scan output against Fine In 1) | the scan runs; the transmission is looked at ten times, unevenly spaced: mostly between the peaks, their median is its zero; the DLC pro is asked to find its lock points (`dl:lock:find-candidates`) before each look at them; from those candidates (`dl:lock:candidates`), the tall peak where the wavemeter puts the target (scan offset − deviation / piezo tuning), within ± 150 MHz, and the only one there. A peak a sample or so wide (yours, in a 0.3 V scan) looks anywhere from about half its height to all of it in one scan, so each peak's tallest look over up to four scans counts, and the right one must stand at least 0.35 of the right peak's usual height (from the lockpoint you selected, then learned), so a transverse mode is never taken for it |
@@ -1600,7 +1646,8 @@ before and after nulling its DC. Every recovery is also appended to
 
 1. *Right-click ▸ Check setup…* reads (only reads) everything a recovery would use and says
    what looks wrong: the current (measured and set, and what makes them differ: current offset,
-   feedforward from the piezo, a limited slew rate) and its window, the seed power and the TA's
+   feedforward from the piezo, a limited slew rate), what this program does with that feedforward
+   (switched off while it holds or recovers the laser, or left on, and why), its window, the seed power and the TA's
    own seed limits, the method, the scan, the lock's state, whether it relocks
    by lockpoint, **the lockpoint you selected by hand** (its type and level are what the
    recovery looks for), the lock input (should be Fine In 1) and the error-signal channel, the
@@ -1637,7 +1684,7 @@ Safety:
 * The current, as measured, never leaves nominal − 1 mA … + 2 mA (*Current stays within*),
   except that a laser that stopped lasing may be taken up to nominal + 5 mA, and that a current
   found outside the window only ever moves towards it (and back there on failure); it never
-  changes by more than 0.2 mA per write, nor does the feedforward move it more than that per
+  changes by more than 0.2 mA per write, nor does a feedforward left on move it more than that per
   piezo write (ramped, 0.02 mA: *Ramps, not steps*; a keeping's, 0.005 mA). Larger moves are
   ramped. Each write is checked once more just before it is sent, whatever the procedure asked for.
   With a TA, the current comes down slowly (0.5 mA/s) after a jump and when it is put back.
@@ -1645,7 +1692,8 @@ Safety:
   offset limits: a walk of 8 GHz takes some 20 V. The catch's tries go to where it was last on
   target (else the optimum's piezo voltage) ± 30 V (*Catch*), inside the lock's offset limits all
   the same.
-* Besides current and offset, a recovery writes only: the cavity lock and SHG lock on/off, the
+* Besides current and offset, a recovery writes only: the feedforward on/off (never its factor; on
+  again, as it was, once this program lets the laser go), the cavity lock and SHG lock on/off, the
   cavity lock's *lock without lockpoint* (relocking by re-enabling it), the scan and SHG scan
   on/off, a scope channel's signal (given back), a FALC pro's input offset (within its limit of
   where it was), and runs `find-candidates` and `select-lockpoint`. Anything else is refused. (And
@@ -1723,7 +1771,8 @@ Things to know:
   light when they do not lase, so that the seed power never tells: 220 of 231 fixed all the
   same, every one of the 103 that stopped lasing caught by its SHG sweep (or the wavemeter
   losing it) and brought back, none left without lasing.
-* With the DLC pro's feedforward on: 150 SHG masters as above, their feedforward 0.5 to 3 times
+* With the DLC pro's feedforward on and left on (as recoveries had it until 22 December; it is switched
+  off for them now): 150 SHG masters as above, their feedforward 0.5 to 3 times
   what keeps a mode aligned as the piezo moves, stopping lasing 0.2 to 1 mA below nominal (and
   starting again only 1.5 to 4 mA above), hopping one mode: 121 fixed, the other 29 out of the
   piezo's reach; 28 stopped lasing once on the way and were brought back, none was left without
@@ -2372,7 +2421,8 @@ the temperatures mapped.
 The feedforward that keeps the combs aligned while the frequency is tuned (the ideal) is the worst for a laser
 held at one frequency: its cavity drifting, the lock moves the piezo back, and the feedforward moves the current
 with it, which moves the chip's modes off the mode lasing. With none, the chip's modes stay where they are (the
-piezo hardly moves them) and the lock takes up as much drift as the window allows.
+piezo hardly moves them) and the lock takes up as much drift as the window allows. (So this program switches it off
+while it holds the laser, and moves the current along itself where it tunes it: *The lock*.)
 
 **The simulator's lasers** can be made of a model: `sim.ModelLaser(model, clock)` lases as the model says
 (`LaserModel.step`, a point after another, its chip lagging and pulled as fitted), with the model's
@@ -2631,7 +2681,7 @@ unticked) on the same bench:
 | **far** (the map) | 53 of 53 | 26.8 s, 51.5 s, 71.2 s | 0.73 mA | 53 of 53 | 17 s, 28.8 s, 46 s | 0.72 mA |
 | **strong** (the map) | 20 of 20 | 41.4 s, 45.9 s, 51.7 s | -0.18 mA | 20 of 20 | 26.3 s, 27.8 s, 29.4 s | -0.19 mA |
 | **shg** (the walk) | 51 of 52 | 21.9 s, 36.8 s, 57.1 s | 0.57 mA | 51 of 52 | 22.1 s, 37.2 s, 58 s | 0.57 mA |
-| **near** (the catch) | 58 of 58 | 19.9 s, 114.1 s, 256.2 s | 0.13 mA | 58 of 58 | 17.4 s, 94.5 s, 216.9 s | 0.21 mA |
+| **near** (the catch) | 58 of 58 | 19.9 s, 114.1 s, 256.2 s | 0.13 mA | 58 of 58 | 19.2 s, 69.7 s, 156.4 s | 0.17 mA |
 | **red** (its model) | 60 of 60 | 35.9 s, 52.2 s, 74.7 s | 1.29 mA | 60 of 60 | 7.6 s, 8.9 s, 76.5 s | 1.32 mA |
 | **blue** (its model) | 59 of 60 | 45.9 s, 60.9 s, 71.1 s | 0.96 mA | 60 of 60 | 12.2 s, 54.8 s, 72.5 s | 0.95 mA |
 | **model** (their models) | 48 of 60 | 43.1 s, 61.8 s, 81.9 s | 0.51 mA | 50 of 60 | 11.3 s, 45.6 s, 113.6 s | 0.55 mA |
@@ -2722,6 +2772,7 @@ wmlock/reference.py  wavemeter referencing to a cavity-locked laser, pure maths
 wmlock/modehop.py    mode-hop recovery: lasing watch and panic, the catch, the walk, the current map, the ramps, driver
 wmlock/keep.py       a laser's mode watched while it is locked (its SHG signal, its fringes on the wavemeter): when to keep it
 wmlock/relock.py     taking over and handing back a DLC pro's cavity and SHG locks; setup check
+wmlock/feedforward.py a DLC pro's feedforward (piezo to current): read, switched off and on, the current left where it runs
 wmlock/dropouts.py   lock dropouts: the DLC pro's recorder (or polling) read, dropouts found
 wmlock/sls.py        SLS lock electronics over HTTP (Laser Servo, PLLs): watched; a beat-locked slave's guard
 wmlock/lasermap.py   laser maps: the plan, the sweeps both ways, the file (SQLite), reading it back; python -m wmlock.lasermap
@@ -2809,7 +2860,16 @@ the current (as on the TA-SHG pro that read 160 mA there), and switching it by h
 where it was: the lock moves the piezo either way, a recovery the current, nothing else is written,
 and switching it while locked unlocks it. The catch with the wavemeter alone runs against mode-hoppy
 lasers (a Monte Carlo too): caught back on the right mode and parked in the middle of where it holds,
-mapped instead when too little of it is in the window, centered by *Recenter now*. A relock of an SHG
+mapped instead when too little of it is in the window, centered by *Recenter now*. The night of 22
+December is replayed in its parts: a DLC pro whose feedforward moves the set current itself, its laser
+held by the wavemeter lock through a drift of its cavity (the feedforward read, switched off, its current
+staying where it was; on again once unlocked, stopped, or restarted after being killed; refused by its
+DLC pro, adding nothing, or making the current step: left on or the step put back, and said); a laser at
+the low end of its mode brought back from above to the highest current at which its SHG sweep is clean,
+never put back at the sunken one; between two modes, dark but its seed power as usual, not taken for not
+lasing; its light lost while its current is eased, not handed back; a jump between its chip's modes not
+learned as its spacing; the same on the code before fail as the laser did. With its mode's edges looked
+for (as before December), a relock of an SHG
 laser on its right mode parks its current at the top end of where the mode is at its best: from the
 bottom of the mode (where the feedforward had taken it) and from the top, relock after relock, its
 simulated SHG sweeps reading the peak ±6 % sweep to sweep as the real one does, never left lower than

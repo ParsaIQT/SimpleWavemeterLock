@@ -1164,6 +1164,38 @@ def test_its_piezo_trimmed_keeps_its_fast_output_near_0(tmp_path):
         demo.close()
 
 
+def test_its_piezo_trimmed_its_dlc_pros_feedforward_does_not_move_its_current(tmp_path):
+    """Its piezo trimmed makes up for its drift at one frequency: its DLC pro's feedforward (feedforward.py), which
+    would move its current with each trim, is off as long as it is guarded and trimmed, and on again after."""
+    demo = no_slow_servo()
+    d, slave = demo.sister.params, demo.laser(demo.SLAVE)
+    on = "laser1:dl:cc:feedforward-enabled"
+    d[on], d["laser1:dl:cc:feedforward-factor"], demo.sister.ff_sets[1] = True, -0.5, True
+    with slave._mutex:
+        slave.ecdl.f0 += 120e-6  # (120 MHz off: its fast output at +0.15 V to begin with)
+    try:
+        e = make_engine(demo, tmp_path, beat=0.0, servo=1, trim=True, trim_gain=0.4)
+        e.TRIM_S = 0.5
+        s = e.channels[demo.SLAVE]
+        try:
+            i, v = demo.sister.current(1), demo.sister.offset(1)
+            assert wait_for(lambda: s.sls_view.fast > 0.12 and s.current is not None, 5)
+            time.sleep(0.5)
+            assert d[on] is True and not e.ff_taken  # (only read so far)
+            e.engage(demo.SLAVE)
+            assert wait_for(lambda: d[on] is False and e.ff_off(s) == -0.5, 5), s.ff_left
+            assert wait_for(lambda: abs(s.trim_level) <= 0.03, 30), (s.trim_level, s.trim_said)
+            assert abs(demo.sister.offset(1) - v) > 0.15 and demo.sister.current(1) == i
+            assert "feedforward (-0.500 mA/V) switched off by this program" in view.notes(e, demo.SLAVE)
+            e.toggle(demo.SLAVE)
+            assert wait_for(lambda: d[on] is True and not e.ff_taken, 5)
+            assert demo.sister.current(1) == i and demo.pll.losses == 0
+        finally:
+            e.stop()
+    finally:
+        demo.close()
+
+
 def test_an_upkeep_of_a_slave_its_pll_holds(tmp_path):
     """Mode-hop recovery's upkeep on Sirius, its piezo trimmed: its PLL holds it on its frequency all along, so its
     current moves with its piezo (by what was learned of how its fast output follows each: its current's by small

@@ -414,7 +414,12 @@ def notes(e, n: int) -> str:
                 text += f"\nits mode, last: {ch.keep_said}"
     if getattr(ch, "model_note", ""):
         text += f"\nits laser's model: {ch.model_note}"
-    f = ch.follow  # (the engine's thread may let it go meanwhile)
+    f, off = ch.follow, e.ff_off(ch)  # (the engine's thread may let it go meanwhile)
+    if off:
+        text += (f"\nits DLC pro's feedforward ({off:+.3f} mA/V) switched off by this program, on again once it lets "
+                 f"the laser go")
+    elif ch.ff_left:
+        text += f"\nits DLC pro's feedforward left on: {ch.ff_left}"
     if f is not None:
         text += f"\n{f.said()}"
     elif ch.follow_note:

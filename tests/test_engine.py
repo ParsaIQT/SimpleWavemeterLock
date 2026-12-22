@@ -7,7 +7,7 @@ import pytest
 from conftest import wait_for
 from wmlock.engine import Engine, round_sig
 from wmlock.lock import LockParams
-from wmlock.sim import FakeDiscovery
+from wmlock.sim import CommandError, FakeDiscovery
 from wmlock.wavemeter import C_NM_THZ
 
 
@@ -665,8 +665,17 @@ def ff_adds_nothing(dlc, laser, factor=-0.6):
     dlc.ff_from[laser] = None
 
 
+def ff_is_the_dlc_pros(dlc, laser):
+    """Its DLC pro would not have its feedforward switched off (feedforward.py): left on."""
+    def refuse(on):
+        raise CommandError("-4 permission denied")
+
+    dlc.on_set[f"laser{laser}:dl:cc:feedforward-enabled"] = refuse
+
+
 def test_the_lock_moves_the_current_along_with_the_piezo_as_it_tunes_it_not_as_it_holds_it(quiet_demo):
-    """Its feedforward (-0.6 mA/V) adds nothing as the scan's offset moves its piezo: held on its setpoint against its
+    """Its feedforward (-0.6 mA/V) adds nothing as the scan's offset moves its piezo, and its DLC pro will not have it
+    switched off: held on its setpoint against its
     cavity's drift, its current is left alone (what its feedforward does is seen meanwhile, and kept); tuned to a new
     setpoint, its current follows its piezo by the factor and is left where it is once it is there, its own writes
     never taken for a hand's; tuned again after a hand set it, from where the hand left it."""
@@ -674,6 +683,7 @@ def test_the_lock_moves_the_current_along_with_the_piezo_as_it_tunes_it_not_as_i
 
     demo, dlc = quiet_demo, quiet_demo.dlcs[0]
     ff_adds_nothing(dlc, 1)
+    ff_is_the_dlc_pros(dlc, 1)
     e, ch = hop_engine(demo, 1, dlc.key, 1, dict(enabled=True, step=0.2))
     laser = demo.laser(1)
     written = lambda: dlc.written("laser1:dl:cc:current-set")  # noqa: E731
@@ -681,6 +691,7 @@ def test_the_lock_moves_the_current_along_with_the_piezo_as_it_tunes_it_not_as_i
         e.engage(1)
         assert wait_for(lambda: ch.state == "on" and ch.guard.armed and ch.follow is not None, 5)
         assert ch.follow.k is None and "is seen once the wavemeter lock has moved that 0.17 V" in view.notes(e, 1)
+        assert "left on: its DLC pro would not switch it off (" in view.notes(e, 1) and not e.ff_taken
         for _ in range(60):  # its cavity drifts 300 MHz: held
             laser.walk += 5.0
             time.sleep(0.1)
@@ -722,12 +733,13 @@ def test_the_lock_moves_the_current_along_with_the_piezo_as_it_tunes_it_not_as_i
 
 
 def test_a_feedforward_that_moves_the_current_itself_is_left_to_it(quiet_demo):
-    """Its DLC pro's feedforward moves its current as its factor says: seen so, the lock adds nothing (tuned, its DLC
-    pro moves its current itself)."""
+    """Its DLC pro's feedforward, which that will not have switched off, moves its current as its factor says: seen so,
+    the lock adds nothing (tuned, its DLC pro moves its current itself)."""
     demo, dlc = quiet_demo, quiet_demo.dlcs[0]
     dlc.params["laser1:dl:cc:feedforward-enabled"] = True
     dlc.params["laser1:dl:cc:feedforward-factor"] = -0.6
     dlc.ff_from[1] = dlc.offset(1)  # (it adds -0.6 mA a volt from here)
+    ff_is_the_dlc_pros(dlc, 1)
     e, ch = hop_engine(demo, 1, dlc.key, 1, dict(enabled=True, step=0.2))
     try:
         e.engage(1)
@@ -884,7 +896,7 @@ def test_nominal_current_is_the_measured_one(quiet_demo):
         assert wait_for(lambda: ch.guard.armed, 5)
         shg.hop_mode(+1)
         assert wait_for(lambda: ch.state == "recovering", 5)
-        assert wait_for(lambda: ch.state == "on" and "walked" in ch.note, 60), ch.message
+        assert wait_for(lambda: ch.state == "on" and "back on its right mode by a reset" in ch.note, 60), ch.message
         top = 153.0 if ch.last.get("reset") else 152.0  # (the reset: up to 3 mA above the optimum's, 149.58 mA)
         assert_gentle(currents_written(dlc, 1), 149.0, top)  # set: the measured 148.58 ... 151.58 (152.58)
         assert "mA measured" in ch.note and ch.last["i_window"] == [148.58, 151.58]
@@ -1230,8 +1242,8 @@ def near_modes(demo):
 
 def test_relock_takes_the_optimum_and_a_hop_to_the_near_mode_is_caught_back(quiet_demo):
     """Clicked on a laser set up by hand, Relock takes its optimum (current, piezo voltage, SHG signal locked), the
-    first time only. It hops to the next mode up (739.053 → 739.049 nm): caught back on its own mode by the current,
-    the piezo free to go to the optimum's ± 30 V for that."""
+    first time only. It hops to the next mode up (739.053 → 739.049 nm): back on its own mode as by hand, its current up
+    and slowly down onto the top end of it, the piezo free to go to the optimum's ± 30 V if that does not do it."""
     demo, dlc = quiet_demo, quiet_demo.dlcs[2]
     shg = near_modes(demo)
     e, ch = hop_engine(demo, demo.SHG, dlc.key, 1, dict(enabled=True, cavity=True, shg=True))
@@ -1250,12 +1262,12 @@ def test_relock_takes_the_optimum_and_a_hop_to_the_near_mode_is_caught_back(quie
 
         shg.hop_mode(+1)
         assert wait_for(lambda: ch.state == "recovering", 5)
-        assert wait_for(lambda: ch.state == "on" and "caught the right mode" in ch.note, 60), ch.message
+        assert wait_for(lambda: ch.state == "on" and "back on its right mode by a reset" in ch.note, 60), ch.message
         assert shg.ecdl.m == 0 and shg.lock.locked() and abs(ch.error_mhz) < 3 and not ch.message
         lo, hi = ch.last["v_window"]
         assert lo <= hop.opt_v - 30.0 + 1e-6 and hi >= hop.opt_v + 30.0 - 1e-6  # room for its tries from there
         assert ch.last["ref"][0] == pytest.approx(hop.opt_v, abs=0.2) and ch.last["optimum"][0] == hop.opt_i
-        assert ch.last["catch"][-1]["caught"]
+        assert ch.last["reset"][-1]["on"] and ch.current > hop.opt_i + 0.5  # (the top end of it: higher)
 
         assert wait_for(lambda: ch.guard.armed, 5)
         e.take_optimum(demo.SHG)  # by hand, as it is now

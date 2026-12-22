@@ -1527,10 +1527,10 @@ class HopDialog(QtWidgets.QDialog):
               ("lockpoint", "pick the right peak and select it as the lockpoint, as by hand"),
               ("plain", "re-enable the lock and let it find its resonance"))
     METHOD = (("auto", "automatic: with an SHG stage, catch; else by its model, if it has one; else map"),
-              ("catch", "catch: back onto the mode it ran on by its current (up, then down until it is on it again: "
-                        "its SHG sweep single-mode; with the wavemeter alone, parked in the middle of where its mode "
-                        "holds), then the piezo onto the target, slower towards the end; on its mode and on target, it "
-                        "is left as it is"),
+              ("catch", "catch: back onto the mode it ran on by its current, as by hand: up, then slowly down, and "
+                        "left at the highest at which it is on that mode with a clean SHG sweep (with the wavemeter "
+                        "alone, in the middle of where its mode holds), then the piezo onto the target, slower towards "
+                        "the end; on its mode and on target, it is left as it is"),
               ("walk", "walk: single mode first, then the piezo slowly onto the target, as by hand"),
               ("map", "map: sweep the current over the window, up and down, and pick the best mode"),
               ("model", "model: its laser's model, fitted to its last map, says where a mode is on target and holds "
@@ -1720,17 +1720,18 @@ class HopDialog(QtWidgets.QDialog):
         self.reset_tries = QtWidgets.QSpinBox()
         self.reset_tries.setRange(1, 5)
         self.reset_tries.setValue(p.reset_tries)
-        form.addRow("Reset", row("after a hop, first: piezo and current to nominal, up", self.reset_up,
+        form.addRow("Reset", row("after a hop, first, as by hand: current up", self.reset_up,
                                  "mA, down 1 mA at a time to +", self.reset_slow, "mA, then a step at a time;",
                                  self.reset_tries, "times"))
         self.reset_up.setToolTip("With an SHG stage, as by hand: the piezo to where it was last on target as it should "
                                  "be (within the last 15 min;\nelse to the optimum's voltage: its cavity drifts, the "
-                                 "piezo making up for it) and the current to the optimum's,\nthen the current this far "
-                                 "up, down 1 mA at a time, and on down to the optimum's a step at a time, a "
-                                 "reading\neach: coming from that far above, it lands on its right mode there, as a "
-                                 "rule. Then on as ever: the\ncurrent to the top end of where the mode is at its best, "
-                                 "the piezo onto the target. Only if that does not\nbring it back, the goes up and "
-                                 "down. 0: no reset.")
+                                 "piezo making up for it), the current this far above the\noptimum's (or above where "
+                                 "it ran last, if that was higher), down 1 mA at a time, then a step at a time, its\n"
+                                 "SHG sweep looked at after each, until it is on its right mode and that is clean. It "
+                                 "is left there, two steps in:\nthe highest current at which it is on its mode with a "
+                                 "clean SHG signal, away from the low end, where it jumps far\nor stops lasing; never "
+                                 "more than 0.2 mA below where it ran. Then the piezo onto the target. Only if that "
+                                 "does not\nbring it back, the goes up and down. 0: no reset.")
         self.ease_step = number(p.ease_step, 0, 0.1, 3, 0.001)
         self.upkeep_back = number(p.upkeep_back, 0, 0.5, 3, 0.005)
         self.upkeep = number(p.upkeep, 0, 1440, 0, 5)
@@ -1774,12 +1775,13 @@ class HopDialog(QtWidgets.QDialog):
         self.probe = QtWidgets.QCheckBox("Look for the edges of its mode on the way (as before December)")
         self.probe.setChecked(p.probe)
         form.addRow(self.probe)
-        self.probe.setToolTip("Unticked (as it comes): a laser back on its right mode, single-mode and on target is "
-                              "left as it is.\nIts current is not parked at the top end of its mode, its margins are "
-                              "not tested by stepping its current,\nand an SHG peak that one sweep reads low is "
-                              "not trimmed for (a sweep that looks single-mode is taken at its word).\nTicked: all "
-                              "of that is done, as it was: it finds more room on a wide mode, and pushes a narrow "
-                              "one off.")
+        self.probe.setToolTip("Unticked (as it comes): with an SHG stage its current is set as by hand, coming down "
+                              "onto its mode (Reset, above);\na laser back on its right mode, single-mode and on "
+                              "target is left as it is. Its margins are not tested by stepping its\ncurrent, and an "
+                              "SHG peak that one sweep reads low is not trimmed for (a sweep that looks single-mode "
+                              "is taken\nat its word). Ticked: its current goes up from nominal until its SHG peak "
+                              "falls, and all of that is done, as it was:\nit finds more room on a wide mode, and "
+                              "pushes a narrow one off.")
 
         heading("Lasing")
         self.seed = QtWidgets.QLineEdit(p.seed)

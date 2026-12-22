@@ -76,6 +76,43 @@ def test_a_hop_or_noise_is_not_taken_for_running_away():
     assert not lock.reversed and lock.active
 
 
+@pytest.mark.parametrize("late", [0, 1])
+def test_a_laser_on_two_modes_is_not_taken_for_running_away(late):
+    """Its gains right (the 739 nm laser's: 269 MHz/V, I 0.1), a laser that begins to run on two modes just after it is
+    locked is read now here, now there, some 100 MHz apart: its error grows, whatever the offset does. Its gains were
+    reversed for that in 4 of 10 such (and then it did run away)."""
+    fooled = 0
+    for seed in range(200):
+        rng = __import__("random").Random(seed)
+        lock = Lock(LockParams(ki=0.1, max_step=0.15))
+        lock.engage(70.0)
+        us, begins = [70.0] * (late + 1), rng.randrange(5, 60)  # (a reading is as old as `late` moves of the offset)
+        for n in range(Lock.WATCH_N):
+            e = 269.0 * (us[-1 - late] - 70.0) + rng.gauss(0.0, 0.5)
+            if n >= begins:
+                e -= 100.0 if rng.random() < 0.5 else rng.uniform(0.0, 200.0)
+            lock.update(e)
+            us.append(lock.u)
+        assert lock.active
+        fooled += lock.reversed
+    assert fooled <= 4, fooled
+
+
+@pytest.mark.parametrize("noise", [0.5, 3.0])
+def test_gains_reversed_for_the_laser_are_still_seen_through_noise(noise):
+    """...and one whose frequency does fall as the offset rises is caught, its readings noisy and a reading late."""
+    for seed in range(50):
+        rng = __import__("random").Random(seed)
+        lock = Lock(LockParams(ki=0.3, max_step=0.15))
+        lock.engage(70.0)
+        us, e0 = [70.0, 70.0], rng.choice((-1, 1)) * rng.uniform(1.0, 300.0)
+        for _ in range(300):
+            lock.update(e0 - 269.0 * (us[-2] - 70.0) + rng.gauss(0.0, noise))
+            us.append(lock.u)
+        assert lock.active and lock.reversed and lock.p.ki == -0.3, (seed, lock.message)
+        assert abs(e0 - 269.0 * (us[-1] - 70.0)) < 5 * noise, seed
+
+
 def test_wrong_sign_past_its_first_readings_unlocks_at_excursion_limit():
     """Watched for running away only for its first readings after it is engaged: later on, a laser that comes to tune
     the other way is unlocked at Max excursion, as ever."""
