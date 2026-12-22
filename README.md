@@ -28,7 +28,8 @@ one row per active wavemeter channel, right-click to pick a laser, click to lock
   as you would by hand. For an SHG laser, as by hand: back onto its own mode by the current
   (up, then down a step at a time until its SHG peak is within 10 % of the optimum you set up by
   hand; failing that, from where it was last on target ± 30 V), then the piezo walked onto the
-  target, the current kept high in the mode on the way; the SHG cavity is relocked too. With a
+  target, and there the last of its current as with the arrow keys, 0.001 mA at a time, to just below
+  the top end of its mode; the SHG cavity is relocked too. With a
   TA, its seed power shows whether the laser lases: if it stops, its current is jumped up at once
   and brought back down slowly. Two options, both off as they come: its sweeps **ramped** steadily,
   every reading kept with the current it was read at, and stopped the moment the readings are not as
@@ -588,18 +589,21 @@ laser's model if it has one; else a map), unless you have a reason.
   far for them, inside the lock's offset limits, whatever *Piezo moves at most* says).
 * **Reset**: *after a hop, first, as by hand: current up 3 mA, down 1 mA at a time to + 1 mA, then a
   step at a time; 2 times* (with an SHG stage; 0 mA: no reset). See *The catch* below.
-* **Top of its mode**: *its SHG signal dipping: down 0.001 mA at a time, kept 0.02 mA below; looked
-  for every 0 min, locked*. The first two are for easing the current off the top of its mode after a
-  relock (0.000: not), the last for the **upkeep** (0 min, the default: never). See *Off the top of
-  its mode* and *Upkeep* below.
+* **Top of its mode**: *found as by hand, 0.001 mA at a time, and left 0.005 mA below; looked for
+  every 0 min, locked*. The first two are for the last of its current after a recovery (step 6 of *The
+  catch*), and wherever else the top end of its mode is looked for (relocked with its SHG signal low,
+  kept, its upkeep); the last is for the **upkeep** (0 min, the default: never). See *Its SHG signal low
+  once relocked* and *Upkeep* below. The 0.005 was 0.02 mA until 22 December; a setting still at that is
+  moved along.
 * **Before it hops**: *Keep it off the edge of its mode: locked, its signal dipping by 2 %: the
-  current trimmed, slowly, its locks on, until it is back up, and 0.05 mA further*. Unticked as it
-  comes. See *Kept off the edge of its mode* below.
+  current trimmed, slowly, its locks on, until it is back up, and at most 0.05 mA further*. Unticked as
+  it comes. See *Kept off the edge of its mode* below.
 * **Look for the edges of its mode on the way (as before December)**: unticked as it comes. See
   *Gently* below. Ticked: its current brought up from nominal until its SHG peak falls and two steps
-  back (not down onto its mode from above), its margins checked by stepping its current, every SHG peak
-  read under the catch's bar trimmed for, a keeping's probes twice and four times as far if the first
-  does not tell.
+  back (not down onto its mode from above, nor the last of it a tap at a time), its margins checked by
+  stepping its current, every SHG peak read under the catch's bar trimmed for, its current taken down
+  first when its SHG signal is low, a keeping's probes twice and four times as far if the first does not
+  tell.
 * **Sweeps ramped steadily, read on the way; no write moves the current more than 0.02 mA, the piezo
   0.1 V** (unticked as it comes: tick it for one laser first). See *Ramps, not steps* below.
   Unticked: a step at a time, a reading after each, every move in writes of 0.2 mA at most (the
@@ -871,6 +875,9 @@ no recovery at all; a hundred trims of its current and 53 parkings at the top en
   the sweep is clean, two steps in; its other edge is not looked for. (Until 22 December it went back to
   what it had run at last. That day this was the current it had just hopped from, sunk overnight by its
   feedforward: 70.36 mA, the low end of a mode it runs on up to 70.69.)
+* **The last of it 0.001 mA at a time**, on target, as with the arrow keys and an eye on the SHG scan: up
+  until a second mode shows, down until its peak is at its best again. A step of 0.02 mA is too coarse for
+  that: over the top end of that mode its peak loses 1 to 2 % with every 0.001 mA.
 * **The piezo onto the target as by hand**: far away in moves of two *Walk* steps, then six tenths of
   what is left each time, and the last of it whole: slower towards the end.
 
@@ -928,7 +935,7 @@ It does not look for where the mode ends, and nothing is moved for a laser that 
 ### What happens after a hop
 
 The row turns amber and shows each step; at 10 readings a second of that channel it takes
-ten to thirty seconds (mapping an SHG laser, a minute; see *Trials* for each kind of laser), and
+ten to forty seconds (mapping an SHG laser, a minute; see *Trials* for each kind of laser), and
 proportionally longer if the wavemeter reads it less often.
 
 1. **Take over.** A wavemeter lock is suspended. A cavity lock is disabled
@@ -963,7 +970,8 @@ does otherwise with *Look for the edges of its mode on the way* ticked is said a
    it is relocked. *Recenter now*, by hand, and a laser that had stopped lasing, **have the current parked
    as by hand** all the same: up five steps at a time until the sweep is not clean any more (a second mode
    beginning, or the next one down), and slowly down onto the mode again, as in 2. The note says so
-   (*parked as by hand: the current 70.38 → 70.64 mA, by way of the top end of its mode*).
+   (*parked as by hand: the current 70.38 → 70.64 mA, by way of the top end of its mode*). On target, the
+   last of it as in step 6.
 2. **Reset**, as you would by hand, when it is not on the right mode: the piezo to **where it was
    last on target** as it should be (within the last 15 minutes; else to the optimum's voltage), the
    current **3 mA above** the optimum's (above what it ran at last, if that was higher), down **1 mA at a
@@ -994,8 +1002,9 @@ does otherwise with *Look for the edges of its mode on the way* ticked is said a
    all nine goes missed; from where it was last on target, the first reset caught it.
 3. **Catch it.** The current goes up to the top of its window, quickly, then down **a step at a
    time**, a reading each. Where the laser is on the right mode, the SHG cavity's sweep is looked
-   at too: its **SHG peak**, the tallest resonance (its true height, between samples: what the
-   SHG cavity locked would show), within **10 %** of the optimum's signal locked, or the sweep
+   at too: its **SHG peak**, the tallest resonance (its true height: what the
+   SHG cavity locked would show; *How tall its SHG peak is*, below), within **10 %** of the optimum's
+   signal locked, or the sweep
    single-mode by its look (one sweep reads a narrow peak's height to a third only) with the peak at
    least half of it: caught. Two steps further in, as in 2. Passed the right mode, or at the window's
    bottom: up again and down once more, **3 goes** (each a third of a step from the last, so it sees
@@ -1013,19 +1022,46 @@ does otherwise with *Look for the edges of its mode on the way* ticked is said a
    **parked again** there, as by hand (twice at most). Where coming down had not caught it (it was caught
    30 V away, and walked back), it is not taken over the top end of its mode for that, for it would not
    come back: up 0.1 mA at a time, no further than its sweep is clean, and two steps back.
-6. **On target**, its sweep clean there: handed back. The SHG cavity's signal locked must come within
+6. **The last of its current, as with the arrow keys**, on target, its SHG sweep looked at after every
+   move: **up** a step (*Trim and map in steps of*) at a time until a second mode shows (its peak 5 %
+   below its best, or its sweep not single-mode by its look; looked at twice), then **down 0.001 mA at a
+   time** (five at once while its peak is more than a tenth short) until its peak is at its best again,
+   and no taller over the next four. That is the **top end of its mode**; it is left **0.005 mA below
+   it**, or three times as far as its peak takes to fall by what two looks differ, where a second mode
+   comes on that slowly. The piezo moves along with each tap, for where a mode ends goes with its
+   frequency, and it is on target that the laser will run (how its current tunes it is seen first, by
+   one step down and back). It ends no more than two steps below where it was parked before; and where
+   its sweep stays clean 15 steps up, or its looks scatter too much to go by, it is left where it was,
+   and the note says why. If it hops on the way up, with no second mode before, it comes down onto its
+   mode afresh, as in 2. The note: *its current as by hand: up to 70.620 mA, where a second mode shows,
+   and down 0.001 mA at a time: its SHG peak at its best from 70.600 mA down (0.41 V), the top end of
+   its mode: left 0.005 mA below it, at 70.595 mA (it was at 70.560 mA)*; the record has every look
+   (`taps`). It takes some ten seconds. A laser whose modes are wide in current, trimmed in steps of 0.1
+   mA, is tapped 0.005 mA at a time (a twentieth of its step).
+7. **On target**, its sweep clean there: handed back. The SHG cavity's signal locked must come within
    10 % of the optimum's too (three quarters of it will do: *Gently*, above); then the error signal's DC
    level is nulled and the cavity locked.
+
+**How tall its SHG peak is.** A resonance is a few samples wide in a sweep, and what its samples say of
+its height depends on the DLC pro's scope. One that samples at points has its top between two samples:
+it is made out from the samples either side. One that keeps the highest there was since the last sample
+(as Sirius's does) has it in its highest sample as it is; made out from the samples either side, it
+comes out anything from right to twice too tall, at random. That was how it was read until 22 December:
+of 42 clean sweeps on Sirius, 22 fell short of *within 10 % of the optimum's*, for what a peak is of the
+signal locked had been learned from sweeps read too tall. Which kind a scope is shows in sweeps one
+after the other (which way of reading stays the same, the laser as it was), and in a sweep that reads
+far taller than the signal its cavity locks at; it is kept with the laser (*Learned*: *its SHG scope
+keeps its peaks*), and what a peak is of the signal locked is learned afresh when the reading changes.
 
 With *Look for the edges of its mode on the way* ticked (**as before December**), the current is parked
 from below instead: a reset ends at the optimum's current (what it ran at last), and from there, or where
 it is if it is on the right mode, the current goes up 0.1 mA at a time while the peak stays at its best,
-then two steps back, never lower than it was; caught coming down, it goes on down while the peak still
-grows, and back up to the top end of that, a step inside; the walk back goes in 0.5 V steps, and every 4
-steps the current is parked high again. *At its best*: the SHG peak no more than 15 % below what it read
-on the way (the middle of those readings, not the best, which noise puts too high) nor below 90 % of the
-optimum's, and single-mode. A sweep reads the peak to a few per cent only (±7 % sweep to sweep on
-the 739 nm one): one that falls short is read again before it counts, here and wherever the
+then two steps back, never lower than it was (nothing is tapped); caught coming down, it goes on down
+while the peak still grows, and back up to the top end of that, a step inside; the walk back goes in 0.5 V
+steps, and every 4 steps the current is parked high again. *At its best*: the SHG peak no more than 15 %
+below what it read on the way (the middle of those readings, not the best, which noise puts too high) nor
+below 90 % of the optimum's, and single-mode. A sweep reads the peak to a few per cent only (±7 % sweep to
+sweep on the 739 nm one): one that falls short is read again before it counts, here and wherever the
 catch compares the peak with the optimum's.
 
 If the right mode cannot be had at all (beyond the window: with modes 6 GHz apart it is 3.4 mA
@@ -1112,22 +1148,33 @@ and it is handed back again. If that did not bring the signal up, it is handed b
 and the row says so (*SHG signal only … of usual*: a second mode whose peaks fall on the main ones
 in the sweep, or a weaker TA).
 
-**Off the top of its mode**, at every relock with an SHG stage, as you would by hand. At the top of
-its mode (parked there, or taken there by a feedforward left on as the piezo walks down), a second mode
-begins and the SHG signal locked **dips** below what the mode gives: a warning that a hop comes next.
-So once its SHG cavity locks, a signal more than **3 %** below usual (or usual not known yet) has the
-current eased down **0.001 mA at a time** while the signal rises. Every 5 steps the middle of the
-readings since is compared with its noise; deep in the dip, rising steeply, the steps double, up to
-0.02 mA. When three looks in a row bring no more (or after 0.5 mA), it has levelled off: it is left
-**0.02 mA below** where it was back up (the first look within its noise of where it levelled off).
-Not rising at first: it was not dipping, and the current goes back where it was. The note says *off
-the top of its mode: its SHG signal dipping (… V), … back up at … mA (from … mA), and 0.02 mA more*. Put back, the
-current has its signal looked at again: gone (less than half of what it locked at, 2.5 s on), the laser
-hopped or lost its light on the way down, and it is caught again, not handed back (on 22 December a
-recovery did hand it back so, its signal 0.002 V, and called it relocked).
-In the simulator, relocked 0.03 to 0.12 mA over the top, it was handed back with 3 to 15 % of its
-power in a second mode without this; with it, single-mode, 0.02 to 0.11 mA below where the second
-mode begins. A laser whose signal locked is as usual is not touched.
+**Its SHG signal low once relocked**, at every relock with an SHG stage. Over the top end of its mode
+(left there, or taken there by a feedforward left on as the piezo walks down), a second mode takes part
+of the light, and the SHG signal locked is lower than what the mode gives: a warning that a hop comes
+next. So once its SHG cavity locks, its signal is looked at (the middle of 40 readings), unless its
+current was just parked by its sweep on target. More than **3 %** below what it locked at of late, or a
+tenth below the optimum's, its current is trimmed as a keeping does, as by hand (*Kept off the edge of
+its mode*, below): **up 0.005 mA first**. Its signal falls: it is over the top end, and comes down until
+it is back up, and 0.005 mA further. It rises: it is at the low end, and goes on up to the top end.
+Neither: not its current's doing (a weaker TA, the SHG cavity's alignment), and the current goes back
+where it was. The note says *its SHG signal … V, … % below usual: its current as by hand, up first: … →
+… mA, … mA below the top end of its mode, … V*. Put back, the current has its signal looked at again:
+gone (less than half of what it locked at, 2.5 s on), the laser hopped or lost its light on the way, and
+it is caught again, not handed back (on 22 December a recovery did hand it back so, its signal 0.002 V,
+and called it relocked). With *Top of its mode … 0 mA at a time*, its current is not touched for its
+signal.
+
+Until 22 December it went **down** first, 0.001 mA at a time for as long as its signal seemed to rise.
+On 5, 11 and 22 December Sirius's signal was low for another reason, a look now and then read higher by
+chance, and its current went down and down, until the laser fell off the low end of its mode. In the
+simulator, on a laser like it, its signal 7 % low 0.03 mA above that end: left where it is, 40 times of
+40 (before, one in ten was taken down 0.025 mA or more, to within 0.005 mA of that end). Relocked 0.005
+mA over the top end: 0.003 to 0.010 mA below it (before: from 0.032 mA below it to 0.005 mA over it
+still). The walk, and any laser with *Look for the edges of its mode on the way* ticked, still have it
+eased down so (every 5 steps the middle of the readings since is compared with its noise; steeply
+rising, the steps double, up to 0.02 mA; three looks in a row that bring no more, or 0.5 mA: levelled
+off), and left **0.005 mA below** where it was back up, or further where its signal rose slowly. A laser
+whose signal locked is as usual is not touched.
 
 The walk does not need the current to go far from nominal, and the mode it ends on is the
 nearest one that reaches the target, not necessarily the one it was on before the hop. With
@@ -1361,14 +1408,14 @@ its right mode where the map has it or its model's plan, 70 to 100 s), its curre
 ### Kept off the edge of its mode
 
 A recovery mends a hop; this is for not having it. **Off as it comes** (*Before it hops*, unticked):
-it moves the current of a laser that is locked and on target, by itself, and has not been tried on the
-real laser yet. Tick it for one laser, step by step at first (below).
+it moves the current of a laser that is locked and on target, by itself. Tick it for one laser, step by
+step at first (below).
 
 An ECDL does not hop out of the blue as its chip's modes drift past its external cavity's: shortly
 before the mode it lases on gives way, the one that will take over begins to lase **as well**, with a
-growing part of the power (the lab's maps show two modes on about half their points next to a hop; it
-is what the upkeep and easing off the top of a mode go by). The laser is still on target then, its
-lock holding, and two things show the second mode:
+growing part of the power (the lab's maps show two modes on about half their points next to a hop; it is
+what the upkeep and the trim of a laser relocked with its signal low go by). The laser is still on
+target then, its lock holding, and two things show the second mode:
 
 * with an SHG stage, its **SHG cavity's intra-cavity signal**, locked (polled twice a second anyway):
   the cavity resonates with the main mode alone, and the signal falls by the part of the power the
@@ -1395,7 +1442,68 @@ level learned since its last relock serves until there is a minute of it). **Dip
 blocks running, and by five times its noise: a second mode is beginning. A dip three times as deep is
 not waited out: six readings in a row say so (three seconds). Then, with **every lock left on** (its
 cavity lock and its SHG cavity's; or this program's wavemeter lock, which goes on stepping the piezo on
-every reading that is on target, the hop guard armed all the while):
+every reading that is on target, the hop guard armed all the while), its current is trimmed: with its SHG
+signal to go by, as by hand; by its fringes, by trying both ways.
+
+**As by hand, its SHG signal watched**, 0.001 mA at a time (a *tap* below, as an arrow key's; 0.005 mA
+for a laser trimmed in steps of 0.1 mA). A *look* at its signal is the middle of 40 readings, and how
+well that is known: one reading scatters by some 4 %, and two looks count as different if they differ by
+three and a half times what they are known to, and half a per cent at least.
+
+1. **As it is now**: a look. Back up by itself: nothing is moved, and it is looked at again after 15 s,
+   30 s, … 5 minutes; dipped and back up **the second time running** (a second mode coming and going:
+   the very edge of its mode), on with 2 all the same.
+2. **Up first**: 5 taps, and a look; while that does not tell, on up to 10 taps, then 20. Up, for the
+   two ends of its mode are not alike. Over the top end its signal falls bit by bit, and comes back; off
+   the low end the laser is gone at once, with hardly a sign before. A step down to see is not taken on
+   suspicion.
+3. **It falls**, and where it began it is back as it was (up and back in turn, until that is sure: one
+   look in a few hundred reads that low by chance, and near the low end a step down for it would lose
+   the laser): **it is over the top end of its mode.** Down by as much as its signal lacks, by how
+   steeply it fell, half of the way at a time while it is far, until it is back up, or a step brings no
+   more; and having come far at once, back up half way, and so on. Where its signal begins to fall, a
+   line through the two currents next above tells to a tap or two: that is the top end, and its current
+   is left **0.005 mA below it** (*Top of its mode … left 0.005 mA below*), or three times as far as its
+   signal takes to fall by what a look can tell, where a second mode comes on that slowly. If that end
+   has come down to its current for the second time within the hour, it is on the move: 0.01 mA below
+   it, then 0.02 mA, … 0.05 mA (*at most 0.05 mA further*). It goes no further down than 0.1 mA (100
+   taps) below where it began.
+4. **It rises: it is at the low end.** On up, 10 taps at a time, until its signal falls (looked at
+   twice): the top end, and down as in 3, but never again below where it had risen. No top end within
+   0.3 mA (300 taps): it stays up there.
+5. **Neither**: on up the same way to see where the top end is, and as in 3, but not below where it
+   began (unless its signal fell all of the way up from there: a slow second mode, and it began over the
+   top end). None within 0.3 mA: its current makes no difference (below), and goes back where it was.
+6. **Its signal more than a tenth down**, it may be so far over its top end that a step more says little
+   and a few more would be too many: 10 taps up and back in turn, four times at most, and once its
+   signal leans to being lower up there, 10 taps up and 10 down of where it was, until that tells. (At
+   its low end the first step up would have.) If it does not, its current goes back where it was, and so
+   low a signal is not taken for usual (below): it is looked at again after 5 minutes, then 10, …
+7. **No room up**, at the top of its window: the same steps down have to tell. It rises: over its top
+   end, as in 3. It falls: its low end has come up to there, and its current goes back where it was
+   (below: the edge of its window).
+
+What its signal is where it is left, is what it should be from then on (it goes a little with the
+current too, as any laser's power does: what it was an hour ago at another current is not the measure).
+Still short of what it should be there, by more than the 2 % and more than half of what it lacked: the
+rest is not its mode's doing, and it stays just below its top end, what its signal is there taken for
+what it should be; the next look then waits 15 s, and twice as long each time in a row. Twenty to fifty
+seconds from over the top end; two minutes from the low end, all the way up its mode. In the simulator,
+on a laser as Sirius is (0.23 mA of its mode clean, gone at once off its low end, its signal as noisy),
+begun 0.003 to 0.01 mA above the low end, or 0.004 to 0.05 mA over the top end, none of 320 lost its
+light, and nine in ten were left 0.004 to 0.012 mA below the top end (0.006 the median); two of the 40
+begun 0.05 mA over it stayed there until looked at again (6).
+
+**Why not down first.** It did go down first until 22 December (the way that had mended it last, else
+down), 0.05 mA at a time, as below. On Sirius that lost its mode so often that it taught itself to go no
+further than 0.005 mA; in a signal that scatters by 4 % a reading, that shows nothing: from 8 December
+on, 198 of 273 keepings ended *the current makes no difference*, and nearly every recovery of that time
+began over the top end of its mode. And in its first days it took what the noise did for a narrow mode,
+and went down on it, a few hundredths of a mA at a time, until the laser fell off the low end, some 25
+times.
+
+**By trying both ways**, its fringes watched (no SHG stage), or its SHG signal with *Look for the edges
+of its mode on the way* ticked:
 
 1. **as it is now**: what its locks say, where the wavemeter has it (three readings; a laser read by
    its fringes: with them), its signal over 24 readings: the median of the later half (on its way down,
@@ -1430,12 +1538,12 @@ every reading that is on target, the hop guard armed all the while):
    that only goes with the current is not mended by climbing that slope): the current back where it
    was, as slowly.
 
-Neither way brings it up: it is **not its mode's doing** (the TA weaker, the SHG cavity's alignment, the
-wavemeter's own fringes): the current is back where it was, the signal is taken for what it is from then
-on, and the next look waits 5 minutes, then 10, … up to 2 hours. With the current at the **edge of its
-window** and that the way that helps, it is left at the edge and the row says so in capitals (*SECOND
-MODE BEGINNING, ITS CURRENT AT THE TOP OF ITS WINDOW*): the mode has walked out of the window, and the
-laser's temperature, or its nominal current, wants adjusting by hand before it hops.
+The current does not bring it up, either way of going about it: it is **not its mode's doing** (the TA
+weaker, the SHG cavity's alignment, the wavemeter's own fringes): the signal is taken for what it is
+from then on, and the next look waits 5 minutes, then 10, … up to 2 hours. With the current at the
+**edge of its window** and that the way that helps, it is left at the edge and the row says so in
+capitals (*SECOND MODE BEGINNING, ITS CURRENT AT THE TOP OF ITS WINDOW*): the mode has walked out of the
+window, and the laser's temperature, or its nominal current, wants adjusting by hand before it hops.
 
 What can go wrong on the way, and what is done:
 
@@ -1462,26 +1570,26 @@ What can go wrong on the way, and what is done:
 * a laser an SLS PLL holds whose guard acts meanwhile (its master's lock lost): the keeping is dropped,
   and the guard's recovery is a recovery.
 
-**It learns how far it may go.** A keeping first moves the current 0.05 mA one way to see which way its
-signal comes back up. On a mode narrower than that (Sirius's: 0.02 mA) that is over its edge: in three
-days, 33 of 142 keepings lost its signal, its SHG lock or its mode so. Now what a keeping finds is kept
-with the laser (*Learned*): a mode found narrow, its next keepings probe no further than it is wide; one
-that lost it moving the current, half as far the next time (0.005 mA at the least), and no keeping at
-all for an hour, two the next time in a row, up to a day (the row says so). And it goes no further than
-that one probe either way (twice and four times as far only with *Look for the edges of its mode*).
+**It learns how far it may go**, trying both ways: it first moves the current 0.05 mA one way to see
+which way its signal comes back up, and on a mode narrower than that, that is over its edge. What a
+keeping finds is kept with the laser (*Learned*): a mode found narrow, its next keepings probe no
+further than it is wide; one that lost it moving the current, half as far the next time (0.005 mA at the
+least). And it goes no further than that one probe either way (twice and four times as far only with
+*Look for the edges of its mode*). As by hand there is nothing of that to learn: its steps are taps.
+Either way, a keeping that **lost** its signal, its lock or its mode moving the current has no other
+follow for an hour, two the next time in a row, up to a day (the row says so).
 
-A keeping writes **nothing but the current**, 0.005 mA a write, within its window; it is not a recovery
-and does not count towards *At most … recoveries an hour*; step by step, it asks before it moves
-anything. Its locks stay on, so it is **locked all the while**: its row says *Watching* (*Locked*), its
-line what the keeping does, and to ARTIQ (`is_ok`, `observe`) it is locked as long as its locks say so
-(a lock lost on the way: not locked from then on). A laser an SLS PLL holds is kept the same way if
-its piezo is trimmed (the piezo moved along
-with the current, as for its upkeep; how its fast output follows its current is learned for it first: a
-few probes of 0.02 to 0.16 mA). The reference laser is not kept. The row says *a second mode
-beginning? its fringes 2.4 % down* while its watch is making up its mind; *Last recovery…* and the
-console say what each keeping did. Keeping a laser without an SHG stage has the wavemeter export its
-patterns for as long as it is locked (until now only a map did): if that slows your wavemeter's
-readings, leave it unticked.
+A keeping writes **nothing but the current**, 0.005 mA a write at most, within its window; it is not a
+recovery and does not count towards *At most … recoveries an hour*; step by step, it asks before it
+moves anything. Its locks stay on, so it is **locked all the while**: its row says *Watching*
+(*Locked*), its line what the keeping does, and to ARTIQ (`is_ok`, `observe`) it is locked as long as
+its locks say so (a lock lost on the way: not locked from then on). A laser an SLS PLL holds is kept the
+same way if its piezo is trimmed (the piezo moved along with the current, as for its upkeep; how its
+fast output follows its current is learned for it first: a few probes of 0.02 to 0.16 mA). The reference
+laser is not kept. The row says *a second mode beginning? its fringes 2.4 % down* while its watch is
+making up its mind; *Last recovery…* and the console say what each keeping did. Keeping a laser without
+an SHG stage has the wavemeter export its patterns for as long as it is locked (until now only a map
+did): if that slows your wavemeter's readings, leave it unticked.
 
 In the simulator (`python -m wmlock.trials keep`), lasers locked for 6 h while their chip's modes (their
 selection filter) drift to and fro, further each way than where they hop (1.2 to 1.8 times; a cycle of 3
@@ -1492,10 +1600,10 @@ before a hop, their hysteresis by the edge they are at):
 <!-- trials:keep -->
 | lasers, and what is watched | left alone: hopped | kept: hopped | keepings a laser | not mended; failed | current moved (median) | from its target: rms (median), worst |
 |---|---|---|---|---|---|---|
-| **shg**: an SHG master (near), its DLC pro's locks on: its SHG signal | 20 of 20, half within 0.3 h | 0 of 20 | 48 | 0; 0 | 0.70 mA | 0.1 MHz, 0 MHz |
-| **dl**: an ECDL locked to the wavemeter by this program: its fringes | 20 of 20, half within 0.6 h | 6 of 20, all with the current at the edge of its window | 56 | 62; 3 | 1.80 mA | 8.6 MHz, 56 MHz |
+| **shg**: an SHG master (near), its DLC pro's locks on: its SHG signal, as by hand | 20 of 20, half within 0.3 h | 0 of 20 | 42 | 0; 0 | 0.86 mA | 0.1 MHz, 0 MHz |
+| **dl**: an ECDL locked to the wavemeter by this program: its fringes | 20 of 20, half within 0.6 h | 6 of 20, all with the current at the edge of its window | 56 | 65; 1 | 1.81 mA | 8.6 MHz, 55 MHz |
 | **blue**: the 493 nm laser's model, locked to the wavemeter: its fringes | 20 of 20, half within 0.4 h | 0 of 20 | 45 | 0; 0 | 0.80 mA | 5.2 MHz, 75 MHz |
-| **red**: the 650 nm laser's, likewise | 20 of 20, half within 0.4 h | 1 of 20, none at the edge of its window | 54 | 6; 1 | 0.85 mA | 4.0 MHz, 53 MHz |
+| **red**: the 650 nm laser's, likewise | 20 of 20, half within 0.4 h | 3 of 20, none at the edge of their windows | 48 | 10; 1 | 0.73 mA | 4.0 MHz, 53 MHz |
 <!-- /trials:keep -->
 
 The two-mode zone before a hop is what all of this rests on: 5 to 25 % of a mode's range in the
@@ -1505,19 +1613,19 @@ it, only recovered. And the simulator's SHG signal knows the mode and the curren
 fading, the SHG cavity's own drift, are for the real laser to show (the watch's baseline follows what
 changes over an hour, and a dip the current does not mend is taken for what it is).
 
-Not tried on the real laser yet. Before trusting it: tick *Step by step* and let one keeping ask; on a
-laser with an SHG stage, compare with where you would put the current by hand (it should end a little
-inside the mode from where the signal is back up); on a laser with the wavemeter alone, watch the
-row's *fringes … % down* against the wavemeter's own pattern display while you move the current by
-hand towards a hop, to see how deep the fringes really fade before it hops and whether 2 % is the
-right depth. Worth looking at on the wavemeter PC: wlmData's `GetMultimodeInfo` (the wavemeter's own
-verdict; what it means is in HighFinesse's manual only), the SHG cavity's rejection photodiode
-(`nlo:pd:shg-pdh-dc:photodiode`, which rises where the intra-cavity signal falls), and normalising the
-SHG signal by the TA's power, which would take a TA's slow fading out of it. Chiow et al. (Appl. Opt.
-46, 7997, 2007) kept an ECDL on its mode for days the same way round (the piezo holding the frequency,
-the current trimmed to where the laser's noise is least); TOPTICA's own SMC and AutoNLO options do it
-inside the DLC pro, for lasers that have them. What is published on seeing a hop coming, and what was
-not found: [docs/mode_hop_literature.md](docs/mode_hop_literature.md).
+As by hand, it has not been tried on the real laser yet; nor by its fringes. Before trusting it: tick
+*Step by step* and let one keeping ask; on a laser with an SHG stage, compare with where you would put
+the current by hand (it should end 0.005 mA below where its signal begins to fall); on a laser with the
+wavemeter alone, watch the row's *fringes … % down* against the wavemeter's own pattern display while
+you move the current by hand towards a hop, to see how deep the fringes really fade before it hops and
+whether 2 % is the right depth. Worth looking at on the wavemeter PC: wlmData's `GetMultimodeInfo` (the
+wavemeter's own verdict; what it means is in HighFinesse's manual only), the SHG cavity's rejection
+photodiode (`nlo:pd:shg-pdh-dc:photodiode`, which rises where the intra-cavity signal falls), and
+normalising the SHG signal by the TA's power, which would take a TA's slow fading out of it. Chiow et
+al. (Appl. Opt. 46, 7997, 2007) kept an ECDL on its mode for days the same way round (the piezo holding
+the frequency, the current trimmed to where the laser's noise is least); TOPTICA's own SMC and AutoNLO
+options do it inside the DLC pro, for lasers that have them. What is published on seeing a hop coming,
+and what was not found: [docs/mode_hop_literature.md](docs/mode_hop_literature.md).
 
 ### Upkeep: kept just below the top of its mode
 
@@ -1531,20 +1639,21 @@ saying locked, its transmission up, and nothing else going on. Then:
 2. where it **dips** (1 % below where it began, or more if its signal is noisier, and still there when
    read again), a second mode is beginning: that is the top of its mode;
 3. then the current goes down **0.001 mA at a time** while the signal rises (faster while it rises
-   steeply, 0.005 mA at most a step), as off the top of its mode after a relock (above), until it is
-   back up, at least as high as where it began (it may have begun over the top), and rises no more;
-4. from where it was back up, **0.02 mA** more (*kept … mA below*).
+   steeply, 0.005 mA at most a step), until it is back up, at least as high as where it began (it may
+   have begun over the top), and rises no more;
+4. from where it was back up, **0.005 mA** more (*left … mA below*), or further where its signal rose
+   slowly.
 
-No dip within 0.5 mA (or the window), or no coming back up on the way down: the current goes back
-where it was. A current outside its window (its nominal current changed since, say) is left alone,
-with no upkeep. If its SHG signal collapses (its SHG lock lost, a hop) or its cavity lock stops saying
-locked, the current goes back where it was, 0.005 mA a step, and the laser is watched as ever
-(relocked if it needs it). The row says *upkeep: the top of its mode at … mA, the current … → … mA
-(+…)*, as do the console and *Last recovery…*. It does not count towards *At most … recoveries an
-hour*, and it writes nothing but the current. Its locks stay on: it is locked all the while, to its row
-and to ARTIQ, as long as they say so (as a keeping, above). In the simulator, over 30 lasers each from
-0.4 mA below the top to 0.05 mA over it, it ended 0.016 to 0.058 mA below where a second mode begins
-(0.025 the median), single-mode and still locked on target.
+No dip within 0.5 mA (or the window), or no coming back up on the way down: the current goes back where
+it was. A current outside its window (its nominal current changed since, say) is left alone, with no
+upkeep. If its SHG signal collapses (its SHG lock lost, a hop) or its cavity lock stops saying locked,
+the current goes back where it was, 0.005 mA a step, and the laser is watched as ever (relocked if it
+needs it). The row says *upkeep: the top of its mode at … mA, the current … → … mA (+…)*, as do the
+console and *Last recovery…*. It does not count towards *At most … recoveries an hour*, and it writes
+nothing but the current. Its locks stay on: it is locked all the while, to its row and to ARTIQ, as long
+as they say so (as a keeping, above). In the simulator, over 20 lasers each from 0.4 mA below the top to
+0.05 mA over it, it ended 0.009 to 0.053 mA below where a second mode begins (0.019 the median),
+single-mode and still locked on target.
 
 Not tried on the real laser yet: watch the first one (every 1 min for a while, say), and see where it
 puts the current against where you would.
@@ -1559,6 +1668,7 @@ recovery does what you would do by hand:
 |---|---|
 | Unlock the master and the SHG, stop the master's scan | *Take over* |
 | After a hop, take the current up and ramp it down slowly, watching the SHG scan, to be at the highest current that is on the mode with a clean SHG signal (its maximum within 10 % of the usual level at the optimum; too low, the seed fails and it is up and down again; too high, the peak falls and a second and third climb); if that fails a few times, the same from the optimum's PC ± 30 V | *the reset, the catch*: the current up, then down a step at a time until the laser is on the right mode and its SHG sweep clean (the tallest resonance, its true height, within 10 % of the optimum's signal locked, or the sweep single-mode by its look), and two steps in; 2 resets and 3 goes, then from where it was last on target ± 30 V |
+| The last of it with the arrow keys, 0.001 mA at a time, many times, to the highest current with a clean SHG scan | on target: up until a second mode shows in the sweep, down 0.001 mA at a time until its SHG peak is back at its best, and left 0.005 mA below that |
 | Ramp the PC towards the target, every few steps adjusting the current up towards the top end of where the mode quality is still at its maximum, until centered | the piezo onto the target, slower towards the end, the SHG peak after each move, the current along with it by the feedforward's factor; more than half a volt on, the current set again there, coming down |
 | Make sure the master is single-mode-ish before moving the scan offset, then move it slowly towards the target, watching the SHG sweep; trim the current when the mode loses quality | *the walk*: the SHG sweep after every trim and every 0.5 V of piezo, and at the operating point (the map: every map point, both ends of the margin check, and the operating point) |
 | Lock the SHG cavity | SHG scan off, `nlo:shg:lock:lock-enabled` on; the intra-cavity signal (`nlo:pd:shg-int:photodiode`) must come up, to within 10 % of the optimum's (the catch), or at least 80 % of its usual locked (learned while the laser runs, else what it was when the recovery began): if not, the master is not single-mode, and it is caught (the current trimmed) again, once; then it is handed back all the same, and says so |
@@ -2681,13 +2791,18 @@ unticked) on the same bench:
 | **far** (the map) | 53 of 53 | 26.8 s, 51.5 s, 71.2 s | 0.73 mA | 53 of 53 | 17 s, 28.8 s, 46 s | 0.72 mA |
 | **strong** (the map) | 20 of 20 | 41.4 s, 45.9 s, 51.7 s | -0.18 mA | 20 of 20 | 26.3 s, 27.8 s, 29.4 s | -0.19 mA |
 | **shg** (the walk) | 51 of 52 | 21.9 s, 36.8 s, 57.1 s | 0.57 mA | 51 of 52 | 22.1 s, 37.2 s, 58 s | 0.57 mA |
-| **near** (the catch) | 58 of 58 | 19.9 s, 114.1 s, 256.2 s | 0.13 mA | 58 of 58 | 19.2 s, 69.7 s, 156.4 s | 0.17 mA |
+| **near** (the catch) | 58 of 58 | 19.9 s, 114.1 s, 256.2 s | 0.13 mA | 58 of 58 | 32.1 s, 83.8 s, 156.4 s | -0.02 mA |
 | **red** (its model) | 60 of 60 | 35.9 s, 52.2 s, 74.7 s | 1.29 mA | 60 of 60 | 7.6 s, 8.9 s, 76.5 s | 1.32 mA |
 | **blue** (its model) | 59 of 60 | 45.9 s, 60.9 s, 71.1 s | 0.96 mA | 60 of 60 | 12.2 s, 54.8 s, 72.5 s | 0.95 mA |
 | **model** (their models) | 48 of 60 | 43.1 s, 61.8 s, 81.9 s | 0.51 mA | 50 of 60 | 11.3 s, 45.6 s, 113.6 s | 0.55 mA |
 
 The short way: 58 of the 650 nm laser's 60 recoveries (8 s the median; the others, by a map, 52 s); 42 of the 493 nm laser's 60 recoveries (12 s the median; the others, by a map, 47 s); 33 of the random lasers' 50 recoveries (10 s the median; the others, by a map, 39 s).
 <!-- /trials:recover -->
+
+*Margin*: how far its current is from where another mode **could** take over, coming from there (not
+where its own gives way: a mode holds on past that); the median. The catch parks at the top end of its
+mode since 22 December, where that is next to nothing, and takes some 13 s longer: 0.02 mA (the median)
+below where a second mode begins, where it was 0.19 mA.
 
 The walk is as it was (it looks at the SHG sweep at every step: the sweep takes the time). The model's
 lasers come back in a quarter of the time because most take the short way from where they hopped to
@@ -2732,7 +2847,8 @@ the picture is right. Where it was cheap the simulator was moved away from what 
 | two modes over a tenth of a mode's range before a hop | 0 of 12 | 4 of 12, 3 at the edge of its window | 3 of 12 | 4 of 12 |
 | over a twentieth | 0 of 12 | 3 of 12, all at the edge of their windows | 12 of 12; half by 2.3 h (left alone: 0.5 h) | 12 of 12; half by 2.1 h (left alone: 0.4 h) |
 | no second mode before a hop: out of the blue | 12 of 12; half by 0.5 h (left alone: 0.5 h); nothing moved | 12 of 12; half by 0.6 h (left alone: 0.6 h); nothing moved | 12 of 12; half by 0.5 h (left alone: 0.5 h); nothing moved | 12 of 12; half by 0.5 h (left alone: 0.5 h); nothing moved |
-| the signal five times as noisy | 1 of 12 | 3 of 12, all at the edge of their windows | 0 of 12 | 0 of 12 |
+| the signal five times as noisy | 0 of 12 | 3 of 12, all at the edge of their windows | 0 of 12 | 0 of 12 |
+| twelve times (as noisy as Sirius's: 4 % a reading) | 2 of 60, both at the edge of their windows | (not run) | (not run) | (not run) |
 | a reading every 2 s (not 0.5 s) | 0 of 12 | 2 of 12, 1 at the edge of its window | 0 of 12 | 4 of 12 |
 <!-- /trials:vary -->
 
@@ -2751,8 +2867,11 @@ twentieth, all of those do, later than left alone (half of them by 2.1 to 2.3 h,
 SHG signal is read ten times a second; its fringes twice, and its current then goes 0.004 mA a reading,
 its first probe as likely the wrong way as the right one once the drift has turned round: a zone as
 narrow as that probe is passed before it is found. A signal five times as noisy, or a wavemeter that
-reads every 2 s, costs up to 4 lasers in 12. How wide that zone is on the lab's lasers, and how soon
-their fringes show it, is the first thing to measure (*Kept off the edge of its mode*).
+reads every 2 s, costs up to 4 of those in 12. How wide that zone is on the lab's lasers, and how soon
+their fringes show it, is the first thing to measure (*Kept off the edge of its mode*). A laser kept by
+its SHG signal, as by hand, is kept through all of that: its steps go on until its signal tells, however
+noisy that is. The two in 60 lost with a signal as noisy as Sirius's had their mode walk out of their
+window.
 
 What the simulator does not know, and the real laser will show: how long a DLC pro really takes over a
 write, and how old a reading really is (both are in every recovery's record: `write_s`, `late_s`); a
@@ -2868,13 +2987,19 @@ DLC pro, adding nothing, or making the current step: left on or the step put bac
 the low end of its mode brought back from above to the highest current at which its SHG sweep is clean,
 never put back at the sunken one; between two modes, dark but its seed power as usual, not taken for not
 lasing; its light lost while its current is eased, not handed back; a jump between its chip's modes not
-learned as its spacing; the same on the code before fail as the laser did. With its mode's edges looked
-for (as before December), a relock of an SHG
-laser on its right mode parks its current at the top end of where the mode is at its best: from the
-bottom of the mode (where the feedforward had taken it) and from the top, relock after relock, its
-simulated SHG sweeps reading the peak ±6 % sweep to sweep as the real one does, never left lower than
-it was; step by step, asked first. Stopped while its cavity lock is trying to lock, against a DLC pro
-that will not have its scan switched while its lock is enabled, everything goes back. A wavemeter lock
+learned as its spacing; the same on the code before fail as the laser did. The last of its current as
+with the arrow keys (`tests/test_taps.py`) runs on a laser as narrow as that one (0.23 mA of its mode
+clean, a second mode over the top end, its light gone at once off the low end): parked a few thousandths
+of a mA below its true top end, whether its scope keeps its peaks or samples at points; trimmed while
+locked, from over the top end and from the low one, its signal scattering by 4 % a reading, and never
+dark; the same on six thousand modes drawn at random, and on lasers drifting for hours; its signal low for
+another reason, left where it belongs. With its mode's edges looked for (as before December), a relock of
+an SHG laser on its right mode
+parks its current at the top end of where the mode is at its best: from the bottom of the mode (where the
+feedforward had taken it) and from the top, relock after relock, its simulated SHG sweeps reading the peak
+±6 % sweep to sweep as the real one does, never left lower than it was; step by step, asked first. Stopped
+while its cavity lock is trying to lock, against a DLC pro that will not have its scan switched while its
+lock is enabled, everything goes back. A wavemeter lock
 whose gains are the wrong sign is caught running away, reversed and locked (through the fake controller
 too, and its row says so); one that runs away either way (its channel linked to the wrong laser) is
 unlocked and put back; a hop or noise is not taken for it, and later on its limits unlock it as ever.

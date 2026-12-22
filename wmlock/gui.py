@@ -1685,19 +1685,25 @@ class HopDialog(QtWidgets.QDialog):
         self.keep_dip = number(100 * p.keep_dip, 0.5, 30, 1, 0.5)
         self.keep_back = number(p.keep_back, 0, 0.5, 3, 0.01)
         form.addRow(row(self.keep, self.keep_dip, "%: the current trimmed, slowly, its locks on, until it is back up, "
-                                                  "and", self.keep_back, "mA further"))
+                                                  "and at most", self.keep_back, "mA further"))
         self.keep.setToolTip("Shortly before it hops, the mode that will take over begins to lase as well. With an SHG "
                              "stage its SHG signal\n(locked) falls by that mode's part of the power; without one, its "
                              "fringes on the wavemeter fade (its interference\npatterns are read for it). Either is "
                              "watched while the laser runs locked on target, against what it is as it\nshould be "
-                             "(the last hour's). Dipped by this much: the current a little one way, slowly, its locks "
-                             "left on (its\ncavity lock, or this program's wavemeter lock, goes on holding it); on "
-                             "that way while the signal rises, the\nother way if it falls, until it is back up, and "
-                             "that much further. If the current makes no difference, it is\nnot the mode's doing: "
-                             "the signal is taken for what it is from then on, and looked into again only after a\n"
-                             "while. Unticked as it comes: it moves the current of a laser that is locked and on "
-                             "target, by itself\n(0.005 mA a write, within its window), and has not been tried on the "
-                             "real laser yet. Step by step (below),\nit asks first.")
+                             "(the last hour's). Dipped by this much: its current moved a little at a time, slowly, "
+                             "its locks left on (its\ncavity lock, or this program's wavemeter lock, goes on holding "
+                             "it).\nWith an SHG stage, as by hand: up a little first, whatever is suspected, for off "
+                             "the low end of its mode it is\ngone at once, with hardly a sign before. Its signal "
+                             "falls: it is over the top end of its mode, and comes\ndown until it is back up, and a "
+                             "little further (Top of its mode, below; twice as far each time that end has\ncome down "
+                             "to it again within the hour, this much at most). It rises: on up to the top end, and "
+                             "left just below it.\nWithout one (or with Look for the edges of its mode, More "
+                             "settings): a little one way, on that way while the\nsignal rises, the other way if it "
+                             "falls, until it is back up, and this much further.\nIf the current makes no "
+                             "difference, it is not the mode's doing: the signal is taken for what it is from\nthen "
+                             "on, and looked into again only after a while. Unticked as it comes: it moves the current "
+                             "of a laser that\nis locked and on target, by itself (0.005 mA a write at most, within "
+                             "its window). Step by step (below), it\nasks first.")
 
         heading("Getting back onto its mode")
         self.catch_pct = number(round(100 * (1 - p.catch_min)), 1, 60, 0, 1)
@@ -1727,21 +1733,26 @@ class HopDialog(QtWidgets.QDialog):
                                  "be (within the last 15 min;\nelse to the optimum's voltage: its cavity drifts, the "
                                  "piezo making up for it), the current this far above the\noptimum's (or above where "
                                  "it ran last, if that was higher), down 1 mA at a time, then a step at a time, its\n"
-                                 "SHG sweep looked at after each, until it is on its right mode and that is clean. It "
-                                 "is left there, two steps in:\nthe highest current at which it is on its mode with a "
-                                 "clean SHG signal, away from the low end, where it jumps far\nor stops lasing; never "
-                                 "more than 0.2 mA below where it ran. Then the piezo onto the target. Only if that "
-                                 "does not\nbring it back, the goes up and down. 0: no reset.")
+                                 "SHG sweep looked at after each, until it is on its right mode and that is clean; two "
+                                 "steps further in, away\nfrom the low end, where it jumps far or stops lasing, and "
+                                 "never more than 0.2 mA below where it ran. Then the\npiezo onto the target, and "
+                                 "there the last of its current (Top of its mode, below). Only if that does not "
+                                 "bring\nit back, the goes up and down. 0: no reset.")
         self.ease_step = number(p.ease_step, 0, 0.1, 3, 0.001)
-        self.upkeep_back = number(p.upkeep_back, 0, 0.5, 3, 0.005)
+        self.upkeep_back = number(p.upkeep_back, 0, 0.5, 3, 0.001)
         self.upkeep = number(p.upkeep, 0, 1440, 0, 5)
-        form.addRow("Top of its mode", row("its SHG signal dipping: down", self.ease_step, "mA at a time, kept",
+        form.addRow("Top of its mode", row("found as by hand,", self.ease_step, "mA at a time, and left",
                                            self.upkeep_back, "mA below; looked for every", self.upkeep,
                                            "min, locked"))
-        self.ease_step.setToolTip("At the top of its mode a second mode begins, and its SHG signal (locked) dips "
-                                  "below what the mode gives:\na warning of a hop. Relocked, its SHG cavity locked "
-                                  "and its signal below usual, the current goes down\nthis much at a time while the "
-                                  "signal rises, and is left that much below where it was back up. 0: not.")
+        self.ease_step.setToolTip("Over the top end of its mode a second mode begins: its SHG peak falls, more with "
+                                  "every tap, and comes back coming\ndown. Off the low end it is gone at once. So the "
+                                  "last of its current goes as with the arrow keys, its SHG scan\nwatched: on target "
+                                  "again after a hop (or Recenter now), up until a second mode shows, then down this "
+                                  "much at a\ntime (no less than a twentieth of the step it is trimmed in, below) "
+                                  "until its peak is at its best again, and it\nis left that much below: nearly the "
+                                  "highest current at which it is on its mode with a clean SHG signal.\nRelocked with "
+                                  "its SHG signal low, it goes up a little first; if that falls, down until it is "
+                                  "back up. 0: it is left\nas it is then (and tapped 0.001 mA at a time).")
         self.upkeep.setToolTip("Every this many minutes, while it is locked and steady (both locks left on): the "
                                "current up in small steps\nuntil its SHG signal dips (the top of its mode), then down "
                                "until it is back up, and kept that much below.\nAnything amiss: the current back "
@@ -1914,9 +1925,11 @@ class HopDialog(QtWidgets.QDialog):
             out.append(f"transmission zero {volts(p.trans_zero, p.trans_locked)} V")
         if p.shg_lock:
             out.append(f"SHG signal {p.shg_lock:.3f} V locked")
+        if p.shg_keeps:
+            out.append(f"its SHG scope {'keeps its peaks' if p.shg_keeps > 0 else 'samples at points'}")
         if p.shg_ratio:
             out.append(f"SHG peak in a sweep {p.shg_ratio:.2f} of the signal locked")
-        if p.keep_probe:
+        if p.keep_probe and (p.how() != "catch" or not p.shg or p.probe):  # (as by hand it goes up a little first)
             out.append(f"a keeping moves its current {p.keep_probe:g} mA at most to see which way")
         if p.lean:
             out.append(f"left where it hopped again within minutes, {p.lean:+.2f} mA along its mode found a place "

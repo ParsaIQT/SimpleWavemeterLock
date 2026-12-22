@@ -68,12 +68,21 @@ Three ways to a mode on target (HopParams.method):
         and the piezo tuning, once known, is not measured again.
   map   sweep the current over the window (below), and choose.
 
-Off the top of its mode. There a second mode begins, and the SHG signal locked dips below what the
-mode gives, a hop next: relocked, its signal more than DIP below usual, the current is eased down
-ease_step at a time while the signal rises, and left upkeep_back below where it was back up
-(ease_down). Upkeep (HopParams.upkeep, minutes; off by default): now and then, a laser its DLC pro
-locks, locked and steady, both locks left on, has its current taken up UP_STEP at a time until the
-signal dips (the top of its mode), then eased down the same way (upkeep), and nothing else.
+The two ends of a mode, and the last of its current. Over its top end a second mode begins, and the
+SHG peak in the sweep, or the SHG signal locked, falls below what the mode gives, more with every
+microampere, and comes back coming down: that end is forgiving. Off its low end it is gone at once,
+with hardly a sign before. So as by hand, with the arrow keys, its SHG scan watched (tap_top): on
+target again, its current goes up until a second mode shows, then down a tap (ease_step, 0.001 mA)
+at a time until its SHG peak is at its best again, and is left upkeep_back below that. Locked, and
+its SHG signal low, its current goes up a little first, whatever is suspected: falling, it is over
+the top end, and comes down until it is back up; rising, it was at the low end, and goes on up to
+the top end; neither, it is not its mode's doing (trim_locked). So its SHG cavity relocked, unless
+its taps have just parked it (ease_by_hand), and while it is kept (HopParams.keep: keep_by_hand).
+With probe, the older ways: eased down while the signal rises (ease_down), a keeping that tries
+either way (keep). Upkeep (HopParams.upkeep, minutes; off by default): now and then, a laser its
+DLC pro locks, locked and steady, both locks left on, has its current taken up UP_STEP at a time
+until the signal dips (the top of its mode), then eased down until it is back up (upkeep), and
+nothing else.
 
 Which way the current comes matters (the map). A mode, once lasing, holds on past the point
 where it would not have started (hysteresis): sweeping up, the laser hops onto a mode later than
@@ -201,15 +210,21 @@ class HopParams:
     #                           mode with a clean SHG sweep, and left there (Recenter.by_hand; without one, or with
     #                           probe: down to nominal);
     reset_tries: int = 2      # ...this many times, before the goes up and down
-    ease_step: float = 0.001  # mA: a step easing the current off the top of its mode (its SHG signal locked dipping)
+    ease_step: float = 0.001  # mA: a tap of the current, parked as by hand at the top end of its mode (a twentieth of
+    #                           step at least: tap), or eased off it (its SHG signal locked dipping)
     upkeep: float = 0.0       # min: locked (a laser its DLC pro locks), now and then the top of its mode found and
-    upkeep_back: float = 0.02  # backed off from (this many mA below where its SHG signal is back up) (0: never)
+    #                           backed off from (0: never)
+    upkeep_back: float = 0.005  # mA: ...it is left this much below the top end of its mode, whenever that was looked
+    #                           for: parked as by hand, eased off it, kept off it, its upkeep (more, where a second
+    #                           mode comes on so slowly that its beginning hardly shows: Recenter.further)
     keep: bool = False        # locked, its mode watched (its SHG signal, its fringes on the wavemeter: keep.py), and
     #                           when a second mode begins (a hop would come next) its current trimmed, slowly, its
     #                           locks on, to where the signal is back up (off as it comes: it moves the current of
-    #                           a laser that is locked and on target, by itself)...
+    #                           a laser that is locked and on target, by itself). With its SHG signal to go by, as by
+    #                           hand: up a little first, and left upkeep_back below the top end of its mode...
     keep_dip: float = 0.02    # ...begun once the signal has dipped this much below what it is as it should be...
-    keep_back: float = 0.05   # ...and taken this many mA further than where it is back up
+    keep_back: float = 0.05   # ...and taken this many mA further than where it is back up (by its fringes, or with
+    #                           probe; as by hand: upkeep_back, twice that each time within the hour, this at most)
     probe: bool = False       # its mode's edges looked for on the way, as before December: the current up from nominal
     #                           to the top end of where its SHG peak is at its best, the margins checked by stepping
     #                           the current either way, an SHG peak one sweep reads below catch_min trimmed for. Off
@@ -250,11 +265,13 @@ class HopParams:
     trans_locked: float = 0.0  # V: the cavity transmission (its lock detection's input), locked as usual...
     trans_zero: float = 0.0   # V: ...and off resonance (its DC offset), measured while the master scans
     shg_lock: float = 0.0     # V: the SHG cavity's intra-cavity signal, locked, the master single-mode
-    shg_ratio: float = 0.0    # its SHG peak scanned (peak_top) over its intra-cavity signal locked, both above the
-    #                           sweep's floor (0: not known, taken as 1)
+    shg_ratio: float = 0.0    # its SHG peak scanned (its true height) over its intra-cavity signal locked, both above
+    #                           the sweep's floor (0: not known, taken as 1)
+    shg_keeps: int = 0        # its SHG scope keeps its peaks, each sample the most there was since the last (1; -1: it
+    #                           samples at points; 0: not known): how its peaks' true height is read (cavity.sweep)
     keep_probe: float = 0.0   # mA: how far a keeping moves its current to see which way its signal comes back up
-    #                           (0: KEEP_PROBE): less where its mode was found narrow, halved each time one lost its
-    #                           signal doing so
+    #                           (0: KEEP_PROBE): less where its mode was found narrow, or one lost its signal doing
+    #                           so; twice as far again where that made no difference (not as by hand: PUSH)
     lean: float = 0.0         # mA: left where it hopped from again within minutes (Stays), its current moved this
     #                           far along its mode, its piezo keeping it on target, found a place that held: what is
     #                           tried first the next time one does not (0: nothing yet, a step: Recenter.shift_off)
@@ -272,8 +289,8 @@ class HopParams:
     opt_t: str = ""           # when it was taken
 
     LEARNED = ("kv", "spacing", "peak_y", "lp_kind", "lp_code", "shg_area", "shg_side", "shg_n", "falc_sign",
-               "falc_gain", "seed_ok", "trans_locked", "trans_zero", "shg_lock", "shg_ratio", "ff_set", "ff_act",
-               "ff_sets", "keep_probe", "lean")
+               "falc_gain", "seed_ok", "trans_locked", "trans_zero", "shg_lock", "shg_ratio", "shg_keeps", "ff_set",
+               "ff_act", "ff_sets", "keep_probe", "lean")
     OPTIMUM = ("opt_i", "opt_v", "opt_shg", "opt_t")
 
     @classmethod
@@ -288,6 +305,9 @@ class HopParams:
                     pass
         if not 0.0 <= out.spacing <= SPACING_MOST:  # (a jump between its chip's modes, once learned as its spacing: a
             out.spacing = 0.0                       # laser anywhere at all was then on its right mode)
+        if d and "shg_keeps" not in d and out.shg and not out.probe and out.upkeep_back == 0.02:
+            out.upkeep_back = cls.upkeep_back  # (settings from before its current was parked a tap at a time, by hand:
+            #                                    0.02 mA as it came then)
         return out
 
     def to_dict(self) -> dict:
@@ -298,6 +318,15 @@ class HopParams:
         d = self.to_dict()
         d.update({k: getattr(HopParams, k) for k in self.LEARNED})
         return type(self).from_dict(d)
+
+    TAP, TAPS = 0.001, 20  # mA, and...
+
+    @property
+    def tap(self) -> float:
+        """mA: a tap of its current, as by hand with the arrow keys: ease_step (TAP, if that is 0), and no smaller
+        than a step in TAPS (0.005 mA for a laser trimmed in steps of 0.1: one whose modes are that wide in
+        current)."""
+        return max(self.ease_step if self.ease_step > 0 else self.TAP, self.step / self.TAPS)
 
     @property
     def shg_ref(self) -> cavity.ModeRef:
@@ -531,6 +560,11 @@ class NotLasing(Exception):
     def __init__(self, current: float | None):
         super().__init__("not lasing" + (f" at {current:.3f} mA" if current is not None else ""))
         self.current = current
+
+
+class Dark(Exception):
+    """Its SHG signal, locked, is gone (its SHG lock lost, or its light), its current being trimmed
+    (Recenter.ease_by_hand)."""
 
 
 def _num(x) -> bool:
@@ -841,6 +875,16 @@ class Recenter(CavitySteps):
     FAIR = 0.5             # its SHG sweep single-mode by its look, its peak this share of the optimum's at least: fair,
     #                        left as it is (fair): one sweep reads a narrow peak's height anywhere from half to all
     GO_IN = 2              # caught coming down (the top edge of its mode): this many steps further in, no more
+    # the last of it, on target, as by hand with the arrow keys (tap_top)
+    TAP_FAR = 5            # taps (HopParams.tap) down at once where its SHG peak is more than...
+    TAP_NEAR = 0.1         # ...this far below its best (a second mode still has that much)
+    TAP_UP = 15            # steps up at most, until its SHG sweep is not clean any more
+    TAP_FALL = 0.05        # not clean: its SHG peak this much lower than at its best (or by its look), looked at twice
+    TAP_LOOKS = 3          # looks before it goes up: what its peak is, clean, and how far two looks differ
+    TAP_SAME = 0.015       # its peak at its best again: within this of it (or what two looks differ by)...
+    TAP_FLAT = 4           # ...and no higher this many looks running: past the top end of its mode
+    TAP_IN = 2             # left this many taps below that at least (HopParams.upkeep_back, if that is more)
+    TAP_V = 1.0            # V: the piezo moves along with a tap, or a step, no further than this
     WALK_PART = 0.6        # walking the piezo onto the target: this part of what is left a move (slower towards the
     WALK_FAR = 2.0         # end), walk_step times this at most, and the rest of it once that is under WALK_LAST of
     WALK_LAST = 0.25       # walk_step
@@ -960,7 +1004,9 @@ class Recenter(CavitySteps):
         self.v_opt = self.v_ref if self.ref_given or not p.optimum else p.opt_v
         self.v_from = ("where it was last on target" if self.ref_given else "the optimum's" if p.optimum else
                        "where it began")
-        self.ratio = p.shg_ratio or 1.0     # its SHG peak scanned over its intra-cavity signal locked
+        self.ratio_known = p.shg_ratio      # its SHG peak scanned over its intra-cavity signal locked, as learned...
+        self.ratio_read = p.shg_keeps > 0   # ...its peaks read by their highest samples (CavitySteps.true_top)...
+        self.ratio = p.shg_ratio or 1.0     # ...as it is taken (not known: 1)
         self.caught = None                  # (V, mA measured) where the right mode was caught, if it was
         self.tries = 0                      # goes up and down
         self.q = None                       # the last SHG peak, of the optimum's (None: no telling)
@@ -972,6 +1018,8 @@ class Recenter(CavitySteps):
         self.q_right = 0.0                  # ...its best SHG peak on them
         self.parked_room = None             # mA: parked by the wavemeter alone (center), how far from where it ends
         self.narrow = ""                    # ...the right mode alone over too little of the window for that (why)
+        self.tapped = None                  # (from, to, the top end), mA measured: its current parked a tap at a time
+        #                                     (tap_top; its to None: as it was)
         self.topped = None                  # (from, to), mA measured: on the right mode, not caught, the current
         #                                     parked at the top end of where it is at its best (park_top) all the same
         self.hop_d = None                   # mA: its last margins' check that found a hop, how far from where it
@@ -985,6 +1033,8 @@ class Recenter(CavitySteps):
         #                                     back up below the top)
         self.keeping = keep                 # ...or keeping it off the edge of its mode (what its watch said)...
         self.kept = None                    # ...and how that went: {mended, way, from, to, dip, level, base, why}
+        self.keep_hand = False              # (as by hand, its SHG signal watched: keep_by_hand)
+        self.keep_lost = False              # (moving its current lost its signal, its lock or its mode)
         self.keep_off, self.keep_blind, self.keep_noise, self.keep_scatter = None, "", 0.0, 0.0
         self.back_pace = 0.0                # s a step_max of the way back, put back by the Runner (a keeping: its
         #                                     locks are on, and follow; 0: at once)
@@ -3392,15 +3442,15 @@ class Recenter(CavitySteps):
 
     # -------------------------------------------------------------- the catch
     def catch_mode(self):
-        """As by hand, for a laser with a neighbouring mode close by (method 'catch'): back onto the right mode, the one
-        it was on target on before it hopped, by the current (resets; then catch: up, then down a step at a time until
-        it is on it, its SHG peak within 1 - catch_min of the optimum's; a few goes, then from v_opt +- pc_try): left at
-        the highest current at which it is on it with a clean SHG sweep; then the piezo walked onto the target
-        (walk_on), and if that is far from where its current was parked, parked again there. A laser on its right mode
-        and as good as that is left as it is but for the piezo onto the target; for Recenter now, and once it had
-        stopped lasing, its current is parked as by hand all the same (from_top). With probe, as before December: at
-        the top end of where the mode is at its best always, and now and then on the walk (park_top). A hop on the way:
-        caught again from where it is."""
+        """As by hand, for a laser with a neighbouring mode close by (method 'catch'): back onto the right mode, the
+        one it was on target on before it hopped, by the current (resets; then catch: up, then down a step at a time
+        until it is on it, its SHG peak within 1 - catch_min of the optimum's; a few goes, then from v_opt +- pc_try):
+        left at the highest current at which it is on it with a clean SHG sweep; then the piezo walked onto the target
+        (walk_on), and if that is far from where its current was parked, parked again there; and on target, the last
+        of its current, a tap at a time (tap_top). A laser on its right mode and as good as that is left as it is but
+        for the piezo onto the target; for Recenter now, and once it had stopped lasing, its current is parked as by
+        hand all the same (from_top, tap_top). With probe, as before December: at the top end of where the mode is at
+        its best always, and now and then on the walk (park_top). A hop on the way: caught again from where it is."""
         self.stage = "looking at the mode"
         if self.shg_ok:
             yield from self.shg_scan(True)
@@ -3488,9 +3538,14 @@ class Recenter(CavitySteps):
                                                            "did not catch it here"))
                     yield from self.from_top(over)
                     continue  # (and the piezo onto the target again; or caught again, here)
-                if (yield from self.good_here()):
-                    return
-                continue  # not as good on target after all: caught again
+                if not (yield from self.good_here()):
+                    continue  # not as good on target after all: caught again
+                if self.by_hand() and not self.tapped and (self.caught is not None or self.topped is not None):
+                    if not (yield from self.tap_top()):
+                        continue  # (over the top end of its mode, and not back onto it: caught again)
+                    if abs(self.e) > self.tol() and rnd + 1 < self.CATCH_ROUNDS:
+                        continue  # (the piezo onto the target again, the little its current took it off)
+                return
             if outcome in ("hop", "sick", "retune"):
                 hops += outcome == "hop"
                 if far and over and outcome == "hop":  # (not back to where it was caught, to hop on the same way again: caught
@@ -3573,10 +3628,11 @@ class Recenter(CavitySteps):
         """V: its SHG cavity's intra-cavity signal, locked, at the optimum (or as usual, or when this began)."""
         return self.p.opt_shg or self.p.shg_lock or self.shg_level or 0.0
 
-    def quality(self, why: str):
-        """The SHG peak now: the tallest resonance in its sweep, its true height (cavity.peak_top), as a fraction of
-        the optimum's (its intra-cavity signal locked there, as a sweep shows it: shg_ratio); of the usual level
-        locked if the optimum's is not known, or of the tallest in this recovery if neither is. None: no telling."""
+    def quality(self, why: str, keep: bool = True):
+        """The SHG peak now: the tallest resonance in its sweep, its true height (CavitySteps.true_top), as a fraction
+        of the optimum's (its intra-cavity signal locked there, as a sweep shows it: shg_ratio); of the usual level
+        locked if the optimum's is not known, or of the tallest in this recovery if neither is. None: no telling.
+        keep: the sweep is one to keep for a look afterwards."""
         self.q = None
         if not self.shg_ok:
             return None
@@ -3585,7 +3641,8 @@ class Recenter(CavitySteps):
             return None
         ok, text = self.judge(m)
         self.last_look, self._looked = (ok, text), (self.I, self.V)
-        self.keep_sweep(m, why)
+        if keep:
+            self.keep_sweep(m, why)
         self.top_best = max(self.top_best, m.top)
         usual = self.usual_shg()
         ref = self.ratio * (usual - m.floor) if usual > m.floor else self.top_best
@@ -3924,8 +3981,9 @@ class Recenter(CavitySteps):
     def on_right_mode(self):
         """A sweep's watch (Sample -> stop?): True at the second reading in a row on the right mode (off_right, of
         the reading as it was read on the way). What the readings on the way tell is taken along: how the current
-        tunes a mode (two readings on one mode), and the hops (their sizes: what its modes are apart)."""
-        run, was = [0], [None]
+        tunes a mode (two readings on one mode, 0.05 mA apart at least), and the hops (their sizes: what its modes are
+        apart)."""
+        run, was = [0], [None, None]
         dv = self.V - self.v_ref
         blind = abs(dv) > 0.5 and not self.kv_known
 
@@ -3935,9 +3993,14 @@ class Recenter(CavitySteps):
             a, was[0] = was[0], x
             if a is not None and abs(x.i - a.i) > 1e-9:
                 if abs(x.e - a.e - self.slope * (x.i - a.i)) <= self.threshold:
-                    self.learn_slope(x.i - a.i, x.e - a.e)
+                    b = was[1] or a  # (where this stretch without a hop began: readings a small step apart tell little)
+                    if abs(x.i - b.i) >= 0.05:
+                        self.learn_slope(x.i - b.i, x.e - b.e)
+                        b = x
+                    was[1] = b
                 else:
                     self.hop_seen(a.e, x.e, x.i - a.i)
+                    was[1] = x
             d = x.e - self.kv * dv - self.slope * (x.i - self.i_ref)
             run[0] = run[0] + 1 if not blind and abs(d) <= self.RIGHT * self.spacing_now() else 0
             return run[0] >= 2
@@ -4100,6 +4163,151 @@ class Recenter(CavitySteps):
         if abs(self.I - start) > 1e-9:
             self.note(f"into the mode: {self.mA(start):.2f} → {self.mA(self.I):.2f} mA, the top end of where its SHG "
                       f"peak is at its best ({best:.2f} of the optimum's)")
+
+    def further(self, same: float, by: float, far: float) -> float:
+        """mA: left this far below where its signal (or its SHG peak) is at its best again, coming down from over the
+        top end of its mode: upkeep_back, two taps at least. Further (whole taps) where its second mode comes on
+        slowly: what counts as at its best again (same: this much lower at most, V) may be a trace of one still; three
+        times as far as its signal takes to fall by that, going by its fall (by, V) as far up as it was looked at
+        (far, mA)."""
+        unit = self.p.tap
+        more = min(3 * same / by, 1.0) * far if by > 0 else 0.0
+        return max(self.p.upkeep_back, self.TAP_IN * unit, math.ceil(more / unit - 0.01) * unit)
+
+    def tap_top(self):
+        """On target, on its right mode with a clean SHG sweep: the last of its current as by hand, with the arrow
+        keys, its SHG scan watched. A step at a time up until its sweep is not clean (its peak TAP_FALL lower: a second
+        mode has begun), then down a tap at a time (0.001 mA, for a laser trimmed in steps of 0.02 mA), a look at each:
+        its peak is at its tallest at the top end of its mode, a per cent or more lower each tap above that, and hardly
+        changes below. At its best again, and no taller TAP_FLAT looks running, it is past it: left upkeep_back below
+        the highest current at which it was at its best (further, where its second mode comes on so slowly that its peak
+        would not show it there). No more than two steps below where it was parked before (settle_top: clean there),
+        which is also where it is left if its sweep stays clean TAP_UP steps up, or its looks differ too much to tell.
+        Its piezo moves along to keep it on its target, for which currents its mode holds over goes with that, and it is
+        there that it will run (how its current tunes it: a step down and back first tells; not where its feedforward
+        moves the current itself with the piezo). Hopped going up, it comes down onto its mode afresh, as it did before
+        (down_onto, settle_top). False: it did not come back onto it (to be caught again)."""
+        p, unit = self.p, self.p.tap
+        start, v0, e = self.I, self.V, self.e
+        yield from self.ask(f"The last of its current as by hand: up {p.step:g} mA at a time until its SHG sweep is "
+                            f"not clean any more, then down {unit:g} mA at a time until its peak is at its best again")
+        self.stage = "its current as by hand: to the top end of its mode, a tap at a time"
+        looks, first, ups = [], [], []  # [(set mA, its SHG peak)]: down; before; on the way up, its sweep clean
+        follow = not self.ff and (self.kv_known or self.kv_measured)
+        tune = self.slope if follow else 0.0  # (MHz/mA: how its current tunes it)
+
+        def look(why, keep=False):  # (its peak, V: its highest sample, its top between samples: tall says which)
+            q = yield from self.quality(why, keep)
+            m = self.last_sweep
+            return (m.kept, m.between) if q is not None else (0.0, 0.0)
+
+        def to(i, **how):  # (its current there, set mA, and its piezo with it: on its target still)
+            v = min(max(v0 - tune * (i - start) / self.kv, self.v_lo), self.v_hi) if tune else self.V
+            yield from self.move(current=i, offset=v if 1e-6 < abs(v - self.V) and abs(v - v0) <= self.TAP_V else None,
+                                 **how)
+
+        def moved() -> tuple:  # (what of its way from where it began is to be seen in its frequency: jumped)
+            return (self.I - start, 0.0) if not tune else (0.0, 0.0)
+
+        def tall(x) -> float:  # (as its scope shows it, which its looks may tell on the way)
+            return x[0] if self.scope_votes > 0 else x[1]
+
+        def best() -> float:
+            return max([_median([tall(x) for x in first])] + [tall(x) for x in ups])
+
+        def over(x) -> bool:
+            return tall(x) < (1 - self.TAP_FALL) * best() or self.last_look[0] is False
+
+        def done(to, top, text):
+            self.tapped = (round(self.mA(start), 4), to, top)
+            self.record["taps"] = {"from": round(self.mA(start), 4), "to": to, "top": top, "best": round(best(), 4),
+                                   "looks": [[round(self.mA(i), 4), round(tall(x), 4)] for i, x in looks]}
+            self.note(text)
+
+        for _ in range(self.TAP_LOOKS):
+            first.append((yield from look("before the last of its current")))
+        xs = [tall(x) for x in first]
+        differ = 1.5 * (max(xs) - min(xs)) / best() if best() > 0 else 1.0
+        if differ > 2 * self.TAP_FALL:
+            done(None, None, f"its SHG peak reads {min(xs):.3g} to {max(xs):.3g} V from one look to the next, too far "
+                             f"apart for the last of its current: left at {self.mA(start):.3f} mA")
+            return True
+        same = min(max(self.TAP_SAME, differ), self.TAP_FALL)
+        if follow and not tune and self.I - p.step >= self.i_lo:
+            e = yield from self.steady()
+            yield from self.move(current=start - p.step, read=False)
+            e1 = yield from self.steady()
+            yield from self.move(current=start)
+            if not self.jumped(e, e1):
+                tune = (e - e1) / p.step
+        now = None
+        for _ in range(self.TAP_UP):  # up, until a second mode shows
+            if self.I + p.step > self.i_hi + 1e-9:
+                break
+            i0, e0 = self.I, self.e
+            yield from to(self.I + p.step)
+            jumped = self.jumped(e, self.e, *moved()) and (yield from self.hopped(e, *moved()))
+            now = yield from look("up to the top end of its mode")
+            if over(now):
+                now = yield from look("over the top end of its mode", True)
+                if over(now):  # (on two modes the wavemeter reads anything: it need not have hopped)
+                    break
+            if jumped:  # (its sweep clean: on another, or a second one just beginning, which the wavemeter reads
+                at, e1 = self.I, self.e  # nonsense for: then it is as it was a step down)
+                yield from to(i0)
+                if not (self.jumped(e, self.e, *moved()) and (yield from self.hopped(e, *moved()))):
+                    yield from to(at, read=False, check=False)
+                    now = yield from look("over the top end of its mode", True)
+                    break
+                self.hop_seen(e0, e1, at - i0 if not tune else 0.0)
+                ok, *_ = yield from self.down_onto(max(start - self.LOWER, self.i_lo))
+                if ok:
+                    yield from self.settle_top()
+                done(None, None, f"up to {self.mA(at):.3f} mA it left its mode at once, no second one before: "
+                     + (f"parked as before, coming down onto it, at {self.mA(self.I):.3f} mA" if ok else
+                        f"it did not come back onto it down to {self.mA(self.I):.3f} mA: caught again"))
+                return ok
+            ups.append(now)
+            now = None
+            if tune and math.isfinite(self.e):  # (clean there: what it was off by on the way tells its tuning better)
+                tune = ((self.e - e) - self.kv * (self.V - v0)) / (self.I - start)
+        at = self.mA(self.I)
+        if now is None:
+            yield from to(start)
+            done(None, None, f"its SHG sweep stays clean up to {at:.3f} mA: its current left at "
+                             f"{self.mA(start):.3f} mA")
+            return True
+        flat, end, over_at = 0, max(start - 2 * p.step, self.i_lo), (self.I, now)
+        while self.I > end + 1e-9 and flat < self.TAP_FLAT:  # down, a tap at a time, until it is at its best again
+            tap = unit * (self.TAP_FAR if tall(now) < (1 - self.TAP_NEAR) * best() else 1)
+            yield from to(max(self.I - tap, end), read=False, check=False)
+            now = yield from look("down, a tap at a time")
+            high = max([tall(x) for _, x in looks], default=0.0)
+            looks.append((self.I, now))
+            if tall(now) > high * (1 + same / 4):
+                flat = 0
+            elif high >= (1 - max(same, self.TAP_FALL)) * best():
+                flat += 1
+        level = _median([tall(x) for _, x in looks[-self.TAP_FLAT - 1:]])  # (its best: past the top end)
+        top = self.I
+        for i, x in reversed(looks):
+            if tall(x) < (1 - same) * level:
+                break
+            top = i
+        falls = [(level - tall(x), i - top) for i, x in reversed([over_at] + looks) if i > top + 1e-9]
+        by, far = next((f for f in falls if f[0] >= max(self.TAP_FALL, 2 * same) * level), (falls or [(0, 0)])[-1])
+        back = self.further(same * level, by, far)
+        if abs(max(top - back, end) - self.I) > 1e-9:
+            yield from to(max(top - back, end))
+            yield from look("just below the top end of its mode", True)
+        else:
+            yield from self.read()
+        done(round(self.mA(self.I), 4), round(self.mA(top), 4),
+             f"its current as by hand: up to {at:.3f} mA, where a second mode shows, and down {unit:g} mA at a time: "
+             f"its SHG peak at its best from {self.mA(top):.3f} mA down ({level:.3g} V), the top end of its mode: left "
+             f"{self.mA(top) - self.mA(self.I):.3f} mA below it, at {self.mA(self.I):.3f} mA (it was at "
+             f"{self.mA(start):.3f} mA)")
+        return not (self.jumped(e, self.e, *moved()) and (yield from self.hopped(e, *moved())))
 
     def go_back(self):
         """Piezo and current back to where the recovery began (where it lased again, after a panic), the current
@@ -4288,10 +4496,9 @@ class Recenter(CavitySteps):
         lock and SHG cavity left locked, the current up UP_STEP mA at a time while its SHG signal holds; where it dips
         (more than its noise, looked at twice: a second mode beginning, a hop would come next) is the top of its mode.
         Then down while the signal rises, until it is back up (as high as where it began, at least: it may have begun
-        over the top) and rises no more (rising, in steps no bigger than UP_STEP), and upkeep_back mA more. No dip
-        within UP_MAX (or the window), or not back up on the way down: back where it was. A lock lost, or the signal
-        gone: back where it was, and Failed."""
-        p = self.p
+        over the top) and rises no more (rising, in steps no bigger than UP_STEP), and upkeep_back mA more (further).
+        No dip within UP_MAX (or the window), or not back up on the way down: back where it was. A lock lost, or the
+        signal gone: back where it was, and Failed."""
         self.stage = "upkeep: the top of its mode"
         shg_txt, shg_on, lock_txt, lock_on = yield Get(("nlo:shg:lock:state-txt", "nlo:shg:lock:lock-enabled",
                                                         "dl:lock:state-txt", "dl:lock:lock-enabled"))
@@ -4308,7 +4515,7 @@ class Recenter(CavitySteps):
         base = _median(xs)
         noise = max(1.4826 * _median([abs(x - base) for x in xs]), 0.002 * abs(base))
         dip = max(4.0 * noise / math.sqrt(self.UP_READS), 0.01 * abs(base))  # (lower than base by this: it dips)
-        start, top, k, climb = self.I, None, 0, deque(maxlen=8)
+        start, top, low, k, climb = self.I, None, 0.0, 0, deque(maxlen=8)
 
         def gone(xs) -> bool:  # (its SHG lock lost, or it hopped)
             return not xs or _median(xs) < 0.5 * base
@@ -4326,7 +4533,7 @@ class Recenter(CavitySteps):
             k += 1
             climb.append([round(self.mA(self.I), 4), round(_median(xs), 4)])
             if _median(xs) < base - dip and _median((yield from self.intra(self.UP_READS)) or [base]) < base - dip:
-                top = self.I
+                top, low = self.I, _median(xs)
                 break
             if k % 10 == 0:  # (its cavity lock still locked?)
                 lock_txt, lock_on = yield Get(("dl:lock:state-txt", "dl:lock:lock-enabled"))
@@ -4348,7 +4555,8 @@ class Recenter(CavitySteps):
             yield from self.fine_to(start, self.UP_STEP)
             raise Failed(f"its SHG signal fell to {looks[-1][1]:.3f} V (it was {base:.3f} V) at {looks[-1][0]:.3f} mA, "
                          f"on the way down from the top of its mode: the current put back")
-        yield from self.fine_to(start if back is None else back - p.upkeep_back, self.UP_STEP)
+        yield from self.fine_to(start if back is None else back - self.further(got[4], got[1] - low, top - back),
+                                self.UP_STEP)
         xs = yield from self.intra(self.EASE_N)
         self.upkept = (self.mA(start), self.mA(top), self.mA(self.I), back is not None)
         self.record["upkeep"] = {"from": round(self.mA(start), 4), "top": round(self.mA(top), 4),
@@ -4360,8 +4568,8 @@ class Recenter(CavitySteps):
                       f"{self.mA(self.I):.3f} mA")
             return
         self.note(f"upkeep: the top of its mode at {self.mA(top):.3f} mA (its SHG signal dipped there, from "
-                  f"{base:.3f} V); back up at {self.mA(back):.3f} mA going down, and kept {p.upkeep_back:g} mA below: "
-                  f"{self.mA(start):.3f} → {self.mA(self.I):.3f} mA")
+                  f"{base:.3f} V); back up at {self.mA(back):.3f} mA going down, and kept {back - self.I:.3f} mA "
+                  f"below: {self.mA(start):.3f} → {self.mA(self.I):.3f} mA")
 
     # keeping it off the edge of its mode (locked: a second mode beginning, its signal dipping)
     KEEP_PROBE = 0.05      # mA: the current this far either way, to see which way its signal comes back up (less
@@ -4386,6 +4594,24 @@ class Recenter(CavitySteps):
     #                        its current under
     KEEP_BLIND = 6         # readings in a row that came without its fringes: no further
     KEEP_SILENT = (4.0, 1.0)  # no valid reading for this many of the wavemeter's intervals (s, at least): no further
+    # ...as by hand, its SHG signal watched (trim_locked: without probe)
+    LOOK_N = 40            # readings of its SHG signal to a look: their middle (one reading scatters by some 4 %)
+    LOOK_SD = 3.5          # two looks differ, if by this many times what they are known to...
+    LOOK_PART = (0.005, 0.02)  # ...and by this part of what its signal should be (and slowly, over many looks up: this)
+    PUSH = 5               # taps up, first of all: over the top end of its mode its signal falls...
+    PUSHES = (5, 10, 20)   # (that far, and on up while its signal does not tell: a noisy one, a slow second mode)
+    DEEP = 0.1             # its signal down by more than this part already (far over it, it falls more slowly):
+    PUSH_DEEP = 10         # this many taps...
+    TURNS = 4              # ...and up and back in turn until its signal tells, this often at most...
+    TURN_SD = 5.0          # ...by this many times what the looks together are known to: it goes down for that
+    CLIMB = 10             # taps up at a time, on up to its top end...
+    CLIMB_MAX = 300        # ...this many up at most (0.3 mA, for a laser trimmed in steps of 0.02 mA)
+    LOOKS = 3              # looks more at most, where one does not tell whether its signal is back up...
+    TELL = 0.33            # ...it still rises, if by this part of what the slope it fell by says (a second mode may
+    #                        come on gradually: the nearer its top end, the less it brings)
+    DOWN_STEPS = 8         # steps down at most, from over its top end until its signal is back up...
+    DOWN_STEP = 50         # ...each of them no more than this many taps...
+    DOWN_MAX = 100         # ...and no further than this many below where it began
 
     def keep_there(self, n: int):
         """Where the wavemeter has it: n readings. Most of them off its target (not the odd one two modes read):
@@ -4554,13 +4780,15 @@ class Recenter(CavitySteps):
         current back where it was, as slowly, and self.kept says so (its watch takes the signal for what it is from
         then on). Before, after every ramp and at the end, where the wavemeter has it and what its locks say are
         looked at (keep_ok): a lock lost or the signal gone, the current back where it was, as slowly; off its
-        target or no longer read, left where it is; and Failed."""
+        target or no longer read, left where it is; and Failed. With its SHG signal to go by, and without probe, it is
+        done as by hand instead (keep_by_hand): up first, and never down on suspicion."""
         k, p = self.keeping, self.p
-        # (how far it probes: as its laser taught it, HopParams.keep_probe; twice and four times as far only with probe)
-        self.KEEP_PROBE = min(max(p.keep_probe or Recenter.KEEP_PROBE, self.KEEP_PROBE_MIN), Recenter.KEEP_PROBE)
-        self.KEEP_PROBES = Recenter.KEEP_PROBES if p.probe else (1,)
-        self.keep_lost = False
         shg = k["signal"] == "shg"
+        self.keep_hand, self.keep_lost = shg and not p.probe, False
+        # (how far it probes: as its laser taught it, HopParams.keep_probe; twice and four times as far only with probe)
+        self.KEEP_PROBE = Recenter.KEEP_PROBE if self.keep_hand else min(
+            max(p.keep_probe or Recenter.KEEP_PROBE, self.KEEP_PROBE_MIN), Recenter.KEEP_PROBE)
+        self.KEEP_PROBES = Recenter.KEEP_PROBES if p.probe else (1,)
         what = "SHG signal" if shg else "fringes on the wavemeter"
         be, have, dips, comes = ("is", "has", "dips", "comes") if shg else ("are", "have", "dip", "come")
         base = k["base"]
@@ -4576,7 +4804,7 @@ class Recenter(CavitySteps):
                          f"{self.mA(hi):.2f} mA): its mode not kept")
         if shg:  # (its fringes read, the wavemeter is: else asked now, where it has the laser and how often)
             yield from self.keep_there(self.KEEP_END)
-        level = yield from self.keep_level(shg, 2 * self.KEEP_N)
+        level = (yield from self.keep_level(shg, 2 * self.KEEP_N)) if not self.keep_hand else base
         if self.keep_off is not None:
             raise Failed(f"it is {self.keep_off:+.0f} MHz from its target (it hopped, or its lock lost it): its mode "
                          f"not kept")
@@ -4584,6 +4812,9 @@ class Recenter(CavitySteps):
             raise Failed(f"cannot read its {what}: its mode not kept")
         start = self.I
         self.back_pace = self.step_max * self.KEEP_N * max(self.gap or Runner.GAP, self.KEEP_S) / self.KEEP_PROBE
+        if self.keep_hand:
+            yield from self.keep_by_hand(base)
+            return
         noise = max(quiet, self.keep_noise)  # (...and as it is now: with a second mode coming and going, more)
         self.kept = {"mended": False, "way": 0, "from": round(self.mA(start), 4), "to": round(self.mA(start), 4),
                      "signal": k["signal"], "base": round(base, 5), "dip": round(1 - level / base, 4), "why": ""}
@@ -4712,6 +4943,8 @@ class Recenter(CavitySteps):
             return
         if not way:
             self.kept.update(why="the current makes no difference")
+            if self.KEEP_PROBE < Recenter.KEEP_PROBE:  # (a small step, as learned, may only not have told: the next one
+                self.learned["keep_probe"] = round(min(2 * self.KEEP_PROBE, Recenter.KEEP_PROBE), 4)  # twice as far)
             self.note(f"its {what} {be} {100 * (1 - level / base):.1f} % below what it should be, and the current "
                       f"{self.KEEP_PROBES[-1] * self.KEEP_PROBE:g} mA up or down does not bring it up: not its mode's "
                       f"doing (it is taken for what it is from now on); the current back at {self.mA(self.I):.3f} mA")
@@ -4811,7 +5044,8 @@ class Recenter(CavitySteps):
             return
         if abs(self.I - start) > 1e-9:  # (lost moving its current: its next ones go half as far, and not for a while)
             self.keep_lost = True
-            self.learned["keep_probe"] = round(max(0.5 * self.KEEP_PROBE, self.KEEP_PROBE_MIN), 4)
+            if not self.keep_hand:
+                self.learned["keep_probe"] = round(max(0.5 * self.KEEP_PROBE, self.KEEP_PROBE_MIN), 4)
         at = self.mA(self.I)
         if not left and abs(self.I - start) > 1e-9:  # (still on target: back as slowly as it came)
             yield from self.keep_ramp(shg, start)
@@ -4821,13 +5055,386 @@ class Recenter(CavitySteps):
                          f"{self.mA(self.I):.3f} mA", keep=True)
         raise Failed(f"keeping its mode, at {at:.3f} mA {why}: the current put back")
 
+    # as by hand, its SHG cavity locked and its signal watched
+    def shg_look(self):
+        """Its SHG signal, locked, looked at: (the middle of LOOK_N readings, V, how well that is known: its standard
+        deviation). (0, inf): it cannot be read."""
+        xs = yield from self.intra(self.LOOK_N)
+        if len(xs) < max(self.LOOK_N // 4, 3):
+            return 0.0, math.inf
+        mid = _median(xs)
+        return mid, max(1.25 * 1.4826 * _median([abs(x - mid) for x in xs]) / math.sqrt(len(xs)), 1e-3 * abs(mid))
+
+    def differ(self, a: tuple, b: tuple, least: float, sure: float = 0.0) -> float:
+        """How much higher look a is than look b (shg_look), V: 0 if they do not differ, by as many times what they are
+        known to (sure; LOOK_SD), and what counts (least, V)."""
+        d = a[0] - b[0]
+        return d if abs(d) > max((sure or self.LOOK_SD) * math.hypot(a[1], b[1]), least) else 0.0
+
+    @staticmethod
+    def mean(looks) -> tuple:
+        """Looks (shg_look) taken together: one, known better."""
+        return sum(x for x, _ in looks) / len(looks), math.sqrt(sum(sd ** 2 for _, sd in looks)) / len(looks)
+
+    def trim_locked(self, base: float, now: tuple, go, climb: bool = True, soon: int = 0):
+        """Its SHG cavity locked, its signal (now: a look at it, shg_look) short of what it should be (base, V), or time
+        and again: its current as by hand, a tap or a few at a time, its signal watched. Which end of its mode it is at,
+        a step up tells, and a step up alone: off the low end a laser is gone at once, with hardly a sign before; over
+        the top end its signal falls, more with every tap, and comes back. So up first, PUSH taps, on up to twice and
+        four times that while its signal does not tell (PUSHES: a noisy one, a second mode coming on slowly):
+        - it falls, and is back as it was where it began (in turn, until that is sure): over its top end; on down until
+          it is back up, and a little further (down_in);
+        - it rises: at its low end; on up, CLIMB taps at a time, until it falls, and down as above, but never again
+          below where it was seen risen: no top end up there, or none that is sure, and it stays up;
+        - neither: on up all the same to see where its top end is, as above, but not below where it began, unless it
+          fell all the way up from there (not climb, just relocked: no further up); none within CLIMB_MAX: not its
+          mode's doing, back where it was.
+        Its signal far down (DEEP), it may be far over its top end, where one step more says little and a few more may
+        be too many: up and back in turn instead, until that tells; and as far down of where it was too, once its signal
+        leans to being lower up there, for at its low end it would not.
+        No room for that at the top of its window: the same down has to tell, then. It rises: over its top end, and on
+        down; it falls: its low end is there, its mode walked out of its window: back where it was.
+        It is left upkeep_back below its top end; twice as far each time that has come down to it again within the hour
+        (soon: it is on the move), keep_back at most. go(to): the current to `to` (set mA), its laser still there, and a
+        look. Returns {"how": "top" (parked just below its top end), "same" (the current makes no difference: back where
+        it was), "up" (it rose going up, no top end seen for sure within CLIMB_MAX: left up there) or "edge" (its window
+        ends there), "top": its top end (set mA) or None, "met": that had come down to where it was, "unsure": "same",
+        its signal that far down (DEEP): far over its top end a second mode may have all it will take, and a little more
+        current says nothing, "now": its signal where it is left (a look), "looks": [(set mA, look)]}."""
+        unit, start, (floor, roof, _) = self.p.tap, self.I, self.window()
+        small, big = (part * base for part in self.LOOK_PART)
+        deep, pushes = now[0] < (1 - self.DEEP) * base, self.PUSHES
+        if deep:
+            pushes = (self.PUSH_DEEP,)
+        looks = [(start, now)]
+
+        def at(to):
+            x = yield from go(to)
+            looks.append((self.I, x))
+            return x
+
+        def out(how, x, top=None, met=False):
+            return {"how": how, "top": top, "met": met, "unsure": deep and how == "same", "now": x, "looks": looks}
+
+        def pushed(way: int, taps):  # (that way, further while its signal does not tell: how much higher it is, or 0)
+            for k in taps:
+                to = min(max(start + way * k * unit, floor), roof)
+                if abs(to - self.I) < 0.5 * unit:
+                    break  # (its window ends there)
+                d = self.differ((yield from at(to)), now, small)
+                if d:
+                    return d
+            return 0.0
+
+        def leans(lows) -> bool:  # (it seems to be lower up here than down there)
+            return bool(lows) and self.differ(self.mean(ups), self.mean(lows), 0.0, 1.0) < 0
+
+        def in_turn(low, lows, sure=True):
+            # (down to low and up again, until that tells: how much higher it is up here, or 0; not sure: or until it
+            # leans to being lower up here)
+            up = self.I
+            for _ in range(self.TURNS):
+                if not sure and leans(lows):
+                    break
+                for to, xs in ((low, lows), (up, ups)):
+                    xs.append((yield from at(to)))
+                    d = self.differ(self.mean(ups), self.mean(lows), small, self.TURN_SD)
+                    if d:
+                        return d
+            return 0.0
+
+        if start > roof + 0.5 * unit:  # (above its window: its nominal current changed since; not to mend here)
+            return out("edge", now)
+        d = yield from pushed(1, pushes)
+        up, ups, low = self.I, [looks[-1][1]], start
+        if not d and roof - start < (pushes[-1] - 0.5 * self.PUSH) * unit:
+            d = -(yield from pushed(-1, self.PUSHES))
+            if d >= 0:
+                return out("edge" if d else "same", (yield from at(start)))
+            low = self.I
+        elif d < 0 or deep and not d:
+            lows = [now]
+            d = yield from in_turn(low, lows, sure=d < 0)
+            if deep and not d and leans(lows):
+                low = max(start - self.PUSH_DEEP * unit, floor)
+                d = yield from in_turn(low, [])
+            if deep and not d:
+                return out("same", (yield from at(start)))
+        if d < 0:  # (back up: as high as it should be, and as it was: at its top end it is higher than further in)
+            lowest = max(start - self.DOWN_MAX * unit, floor)
+            return (yield from self.down_in(max(base, now[0]), lowest, looks, at, out, small, soon, top=low))
+        risen = up if d > 0 else None  # (set mA: from there on its signal is better than where it began)
+        if risen is None and not climb:
+            return out("same", (yield from at(start)))
+        end = min(start + self.CLIMB_MAX * unit, roof - self.PUSH * unit)  # (room up the next time)
+        x = looks[-1][1] if abs(self.I - up) < 0.5 * unit else (yield from at(up))
+
+        def fell(x) -> float:  # (what its signal was before it fell there: its last looks, or slowly, its best; 0: not)
+            late, best = (max((y for _, y in xs), key=lambda y: y[0]) for xs in (before[-3:], before))
+            return late[0] if self.differ(x, late, small) < 0 else best[0] if self.differ(x, best, big) < 0 else 0.0
+
+        while self.I < end - 1e-9:  # on up, until it falls
+            before = list(looks)
+            x = yield from at(min(self.I + self.CLIMB * unit, end))
+            if fell(x):
+                x = yield from at(self.I)  # (looked at twice)
+                good, lowest = fell(x), start if risen is None else risen
+                if good and risen is None and self.falling(before):  # (it began over its top end: a slow second mode)
+                    good, lowest = max(good, base), max(min(start, self.I - self.DOWN_MAX * unit), floor)
+                if good:
+                    return (yield from self.down_in(good, lowest, looks, at, out, small, soon, risen))
+            if risen is None:  # (all it was seen at up there, together: that is known better than any one look)
+                higher = [(i, y) for i, y in looks if i > start + 0.5 * unit]
+                if self.differ(self.mean([y for _, y in higher]), now, small) > 0:
+                    risen = min(i for i, _ in higher)
+        return out("up", x) if risen is not None else out("same", (yield from at(start)))
+
+    @staticmethod
+    def falling(looks: list, sure: float = 2.5) -> bool:
+        """Its signal falls with its current over these looks [(set mA, look)], all of the way (a straight line through
+        them, by as many times what its slope is known to)."""
+        ws = [1 / y[1] ** 2 for _, y in looks]
+        mid = sum(w * i for w, (i, _) in zip(ws, looks)) / sum(ws)
+        far = sum(w * (i - mid) ** 2 for w, (i, _) in zip(ws, looks))
+        return sum(w * (i - mid) * y[0] for w, (i, y) in zip(ws, looks)) < -sure * math.sqrt(far)
+
+    def down_in(self, good: float, lowest: float, looks: list, at, out, small: float, soon: int = 0,
+                risen: float | None = None, top: float | None = None):
+        """Over the top end of its mode (trim_locked: looks, its signal lower the higher its current; top, set mA: where
+        it was seen to be higher again, if it was): down, by what its signal lacks of what it was (good, V) at the slope
+        it fell by, a few taps at a time (half of the way at once, far off; but as far as it takes for its signal to
+        tell), until it is back up, or a step does not bring what that slope says it should (looked at until that is
+        sure). That is its top end, or below it: having come far at once, back up half way, and so on, until it is known
+        to 2 PUSH taps, and there where a line through the two currents next above it gets back up. Then upkeep_back
+        further (where that end had come down to where it was, more: soon, trim_locked). It does not come back up, down
+        to lowest (set mA): not its mode's doing, the current back where it was. But where it had risen on the way up
+        (risen, set mA: from there on), where it began is its low end: if this was not its top end after all, it is left
+        up there, below where it seemed to fall. Down at the bottom of its window, and not back up: "edge"."""
+        p, unit, start, seen, told = self.p, self.p.tap, looks[0][0], len(looks), top is not None
+        back, most = max(p.upkeep_back, self.TAP_IN * unit), max(i for i, _ in looks)
+
+        def there(i) -> tuple:  # (its signal at that current: all looks at it together)
+            return self.mean([y for j, y in looks if abs(j - i) < 0.5 * unit])
+
+        def fall(i, to) -> float:  # (the slope it falls by from there up to that, V/mA)
+            return (there(i)[0] - there(to)[0]) / (to - i)
+
+        def tells(i, by):  # (its signal here is higher than there at i, by V, or not at all: looked at until it tells)
+            for _ in range(self.LOOKS):
+                d, sure = there(self.I)[0] - there(i)[0], math.hypot(there(self.I)[1], there(i)[1])
+                if abs(d - self.TELL * by) > 2 * sure:
+                    break
+                yield from at(self.I)
+            return there(self.I)[0] - there(i)[0] > max(self.TELL * by, small)
+
+        def short() -> bool:
+            return x[0] < good - max(2 * x[1], self.TAP_SAME * good)
+
+        # (top: the highest current it is back up at; bad: the lowest above that where it is not)
+        x, over, bad = there(top if told else self.I), there(most), most
+        near = top if told else max([i for i, _ in looks if most - i > 0.5 * unit][-3:], key=lambda i: there(i)[0])
+        slope = max(fall(near, most), 0.0) or good / (self.DOWN_STEP * unit)  # (that it fell by, from there)
+        for _ in range(self.DOWN_STEPS):
+            if top is not None and not short():
+                break
+            way = (good - x[0]) / slope
+            tell = self.LOOK_SD * math.sqrt(2) * x[1] / slope
+            step = max(min(way, max(self.PUSH * unit, 0.5 * way, tell), self.DOWN_STEP * unit), unit)
+            was = self.I if top is None else top
+            to = max(was - step, lowest)
+            if was - to < 0.5 * unit:
+                break
+            yield from at(to)
+            if top is not None and not (yield from tells(top, fall(top, most) * (top - self.I))):
+                break
+            x = there(self.I)
+            slope = max(slope, fall(self.I, was))  # (steeper the nearer its top end)
+            top, bad = self.I, bad if top is None else top
+        if risen is None and self.I - self.window()[0] < 0.5 * unit and short():
+            return out("edge", x)
+        # (all it was seen at from there on down, together: not what it was on its way up, from its low end maybe)
+        if top is None or not told and self.differ(self.mean([y for i, y in looks[seen:] if i < top + 0.5 * unit]),
+                                                   over, small) <= 0:
+            if risen is None:
+                return out("same", (yield from at(start)))
+            stay = max([i for i, _ in looks[:seen] if most - i > 0.5 * unit] + [risen])
+            return out("up", (yield from at(max(stay - back, risen))))
+        high = there(top)  # (its signal at its best)
+        while bad - top > 2 * self.PUSH * unit:  # (far at once: back up half way, and so on)
+            y = yield from at(0.5 * (top + bad))
+            if y[0] < high[0] - max(2 * math.hypot(y[1], high[1]), self.TAP_SAME * good):
+                bad = self.I
+            else:
+                top = self.I
+        # its top end: where a line through the two currents next above, where it was lower, gets back up (not much
+        # below the highest it was back up at)
+        good_at, above = top, sorted({i for i, _ in looks if i > top + 0.5 * unit})[:2]
+        if len(above) == 2 and fall(*above) > 0:
+            top = min(max(above[0] - (high[0] - there(above[0])[0]) / fall(*above), top - self.PUSH * unit), above[0])
+            if self.differ(there(above[0]), there(above[1]), 0.0):  # (the steepest it is known to fall by)
+                slope = max(slope, fall(*above))
+        met = risen is None and start > top - 0.5 * back  # (or nearly: it was not left that near)
+        if met:
+            back = max(min(back * 2 ** min(soon, 10), p.keep_back), back)
+        # (further, where a second mode comes on so slowly that its signal does not show the beginning of it: tap_top)
+        back = max(back, min(3 * max(2 * high[1], self.TAP_SAME * good) / slope, p.keep_back))
+        # (risen, on a mode hardly wider than that: in the middle of it)
+        x = yield from at(max(top - back, lowest if risen is None else 0.5 * (start + top)))
+        if self.differ(x, high, small) < 0:
+            x = self.mean([x, (yield from at(self.I))])  # (looked at twice)
+            if self.differ(x, high, small) < 0:  # (lower again: its mode no wider than that, say: where it was good)
+                x = yield from at(good_at)
+        return out("top", x, top, met)
+
+    def keep_by_hand(self, base: float):
+        """keep, with its SHG signal to go by, as by hand (without probe): its current up a little first, its locks on
+        (trim_locked), and left just below the top end of its mode, wherever it was on it. Back up by itself when looked
+        at, nothing is moved, unless it was the last time too (a second mode coming and going: the edge of its mode).
+        The current makes no difference: not its mode's doing (its TA weaker, its SHG cavity's alignment): back where it
+        was, and its signal taken for what it is from then on (its watch)."""
+        k, p, start = self.keeping, self.p, self.I
+        now = yield from self.shg_look()
+        if math.isinf(now[1]) or now[0] <= 0:
+            raise Failed("cannot read its SHG signal: its mode not kept")
+        dip, unit = 100 * (1 - now[0] / base), p.tap
+        self.kept = {"mended": False, "way": 0, "from": round(self.mA(start), 4), "to": round(self.mA(start), 4),
+                     "signal": "shg", "base": round(base, 5), "dip": round(dip / 100, 4), "why": ""}
+        back = now[0] >= base * (1 - 0.5 * p.keep_dip)
+        if back and not k.get("again"):
+            self.kept.update(mended=True, why="back up by itself")
+            self.note(f"its SHG signal is back up by itself ({now[0]:.4g}, {dip:.1f} % below what it should be): "
+                      f"nothing moved")
+            return
+        yield from self.ask(("Its SHG signal dips and comes back up by itself, time and again" if back else
+                             f"Its SHG signal has dipped {dip:.1f} % below what it should be")
+                            + f" (a second mode beginning: a hop would come next): as by hand, its locks on, the "
+                            f"current up {self.PUSH * unit:g} mA first: if its signal falls, it is over the top end of "
+                            f"its mode, and comes down until it is back up, and {p.upkeep_back:g} mA further; if it "
+                            f"rises, on up to its top end first")
+        self.stage = "keeping its mode: its current as by hand, up a little first, its SHG signal watched"
+
+        def go(to):
+            got = yield from self.keep_ramp(True, to)
+            yield from self.keep_ok(True, start, now[0], got)
+            x = yield from self.shg_look()
+            yield from self.keep_there(self.KEEP_END)
+            yield from self.keep_ok(True, start, now[0], [(self.I, x[0])])
+            return x
+
+        did = yield from self.trim_locked(base, now, go, soon=k.get("soon") or 0)
+        x, at, how = did["now"], self.mA(self.I), did["how"]
+        short = 100 * (1 - x[0] / base)
+        moved = at - self.mA(start)
+        was = ("dips and comes back up by itself, time and again" if back else f"had dipped {dip:.1f} %")
+
+        def over(text, **more):
+            self.kept.update(to=round(at, 4), level=round(x[0], 5), **more)
+            self.record["keep"] = dict(self.kept, how=how, looks=[[round(self.mA(i), 4), round(y, 5), round(sd, 5)]
+                                                                  for i, (y, sd) in did["looks"]])
+            self.note(text)
+
+        if how == "edge":
+            lo, hi, _ = self.window()
+            edge = "top" if hi - self.I < self.I - lo else "bottom"
+            over(f"its SHG signal {was}, and its current, {at:.3f} mA, is at the {edge} of its window "
+                 f"({self.mA(lo):.2f} … {self.mA(hi):.2f} mA), where its signal is {now[0]:.4g} → {x[0]:.4g} (it "
+                 f"should be {base:.4g}): its mode has walked out of its window: its temperature, or its nominal "
+                 f"current (Mode-hop recovery…), wants adjusting",
+                 why=f"its current is at the {edge} of its window", edge=edge)
+            return
+        if how == "same":
+            most = self.mA(max(i for i, _ in did["looks"]))
+            over(f"its SHG signal {was}, and the current up to {most:.3f} mA makes no difference to it: "
+                 + ("so far down, that need not mean that it is not its mode's doing: looked at again before long"
+                    if did["unsure"] else "not its mode's doing (it is taken for what it is from now on)")
+                 + f"; the current back at {at:.3f} mA", why="the current makes no difference", unsure=did["unsure"])
+            return
+        # (mended: as high as it should be, for what a look tells, or half of what it lacked made good)
+        lack, made = base - now[0], x[0] - now[0]
+        mended = short <= 100 * max(p.keep_dip, 2 * x[1] / base) or made >= self.KEEP_MEND * lack > 0
+        end = did["top"] if how == "top" else None
+        where = (f"left {self.mA(end) - at:.3f} mA below the top end of its mode ({self.mA(end):.3f} mA: its signal "
+                 f"falls above that)" if end is not None else
+                 f"no top end of its mode up to {self.mA(max(i for i, _ in did['looks'])):.3f} mA")
+        over((f"kept off the edge of its mode: its SHG signal {was}" if mended else
+              f"its SHG signal {was}, and it is {short:.1f} % below what it should be there too, "
+              f"{'the rest of it ' if made > 0 else ''}not its mode's doing (taken for what it is from now on)")
+             + f"; the current as by hand, up first, its locks on: {self.mA(start):.3f} → {at:.3f} mA, {where}, its "
+             f"signal {now[0]:.4g} → {x[0]:.4g} (it should be {base:.4g})",
+             mended=mended, way=1 if moved > 0 else -1, met=did["met"],
+             **({} if end is None else {"top": round(self.mA(end), 4)}),
+             **({} if mended else {"why": f"it is {short:.1f} % there too"}))
+
+    def ease_by_hand(self, level: float, usual: float):
+        """Its SHG cavity just locked (level: the highest of a few readings of its signal, V), and its current not
+        parked by its sweep a moment ago (a laser still on its mode, say): its signal looked at properly. Short of what
+        it locked at of late (HopParams.shg_lock) by more than DIP, or of usual by a tenth: its current as by hand, up
+        first (trim_locked); that makes no difference: left where it was (ease_step 0: always). Returns the signal where
+        it is left (V): its light gone on the way, and not back with the current where it was: what is left of it."""
+        p, start = self.p, self.I
+        if p.ease_step <= 0:
+            return level
+        late = p.shg_lock or usual
+        self.stage = "its SHG cavity locked: its signal looked at"
+        now = yield from self.shg_look()
+        if math.isinf(now[1]) or now[0] < 0.5 * level:
+            return level  # (it cannot be read, or its SHG lock has just lost it: not its current's to mend)
+        if usual <= 0 or now[0] >= (1 - self.DIP) * late and now[0] >= 0.9 * usual:
+            return now[0]
+        self.stage = "its SHG cavity locked, its signal low: its current as by hand, up a little first"
+        looks = []
+
+        def go(to):
+            yield from self.fine_to(to)
+            x = yield from self.shg_look()
+            looks.append([round(self.mA(self.I), 4), round(x[0], 4)])
+            if x[0] < 0.5 * now[0]:
+                raise Dark()
+            return x
+
+        base = late if now[0] < (1 - self.DIP) * late else usual
+        try:
+            did = yield from self.trim_locked(base, now, go, climb=False)
+        except Dark:  # (its SHG lock lost, or its light: back where it was)
+            yield from self.fine_to(start)
+            self.record["ease"] = {"from": round(self.mA(start), 4), "to": None, "signal": round(now[0], 4),
+                                   "looks": looks}
+            return (yield from self.back_again(level))
+        x, how = did["now"], did["how"]
+        self.record["ease"] = {"from": round(self.mA(start), 4), "to": round(self.mA(self.I), 4),
+                               "signal": [round(now[0], 4), round(x[0], 4)], "looks": looks}
+        if how in ("top", "up"):
+            top = None if did["top"] is None else round(self.mA(did["top"]), 4)
+            self.tapped = (round(self.mA(start), 4), None if top is None else round(self.mA(self.I), 4), top)
+            self.note(f"its SHG signal {now[0]:.3f} V, {100 * (1 - now[0] / base):.0f} % below usual: its current as "
+                      f"by hand, up first: {self.mA(start):.3f} → {self.mA(self.I):.3f} mA"
+                      + (f", {top - self.mA(self.I):.3f} mA below the top end of its mode" if top is not None else "")
+                      + f", {x[0]:.3f} V")
+        yield from self.steady()  # (where the laser is now, for the cavity lock)
+        return x[0]
+
+    def back_again(self, level: float):
+        """The current is back where its SHG cavity locked (level: its signal there, V), its signal lost on the way: its
+        SHG lock may take a moment to catch it again. Returns level if it did, else what there is of it, with a fresh
+        reading of where the laser is."""
+        there = 0.0
+        for k in range(self.EASE_BACK):
+            if k:
+                yield Wait(0.5)
+            xs = yield from self.intra(self.EASE_N)
+            there = _median(xs) if xs else 0.0
+            if there >= 0.5 * level:
+                return level
+        yield from self.steady()
+        return there
+
     def ease_down(self, level: float):
         """Its SHG cavity just locked (level: its signal, V). At the top of its mode, a second mode beginning (a hop
         comes next), its signal dips below what the mode gives; as by hand, the current down while the signal rises
-        (rising), until it rises no more; it is left upkeep_back mA below where it was back up. Not rising at first:
-        it was not dipping, and the current goes back where it was. Returns the signal where it is left (V), with a
-        fresh reading of where the laser is: read again, where the current was put back (its light may have gone on
-        the way: 0 if it cannot be read)."""
+        (rising), until it rises no more; it is left upkeep_back mA below where it was back up (further). Not rising
+        at first: it was not dipping, and the current goes back where it was. Returns the signal where it is left (V),
+        with a fresh reading of where the laser is: read again, where the current was put back (its light may have
+        gone on the way: 0 if it cannot be read)."""
         p = self.p
         if p.ease_step <= 0:
             return level
@@ -4836,29 +5443,20 @@ class Recenter(CavitySteps):
         got = yield from self.rising(self.EASE_BIG)
         if got is None:
             return level
-        base, best, back, looks = got
+        base, best, back, looks, same = got
         if back is None:  # not dipping (or its SHG lock lost, or its light gone): back where it was
             yield from self.fine_to(start)
             self.record["ease"] = {"from": round(self.mA(start), 4), "to": None, "signal": round(base, 4),
                                    "looks": looks}
-            there = 0.0
-            for k in range(self.EASE_BACK):  # (its SHG lock may take a moment to catch it again)
-                if k:
-                    yield Wait(0.5)
-                xs = yield from self.intra(self.EASE_N)
-                there = _median(xs) if xs else 0.0
-                if there >= 0.5 * level:
-                    return level
-            yield from self.steady()
-            return there
-        yield from self.fine_to(back - p.upkeep_back)
+            return (yield from self.back_again(level))
+        yield from self.fine_to(back - self.further(same, best - base, start - back))
         xs = yield from self.intra(self.EASE_N)
         there = _median(xs) if xs else best
         self.record["ease"] = {"from": round(self.mA(start), 4), "to": round(self.mA(self.I), 4),
                                "signal": [round(base, 4), round(there, 4)], "looks": looks}
         self.note(f"off the top of its mode: its SHG signal dipping ({base:.3f} V), the current down a little at a "
                   f"time ({p.ease_step:g} mA steps as it levels off) while it rose, back up at {self.mA(back):.3f} mA "
-                  f"(from {self.mA(start):.3f} mA), and {p.upkeep_back:g} mA more: {self.mA(self.I):.3f} mA, "
+                  f"(from {self.mA(start):.3f} mA), and {back - self.I:.3f} mA more: {self.mA(self.I):.3f} mA, "
                   f"{there:.3f} V")
         yield from self.steady()  # (where the laser is now, for the cavity lock)
         return there
@@ -4873,7 +5471,8 @@ class Recenter(CavitySteps):
         at first, the best, the set current where it was back up (the first look within its noise of where it levelled
         off (the middle of the looks from the best on), and up to level; not where the best was, which noise may put
         well down the top of its mode) or None if it never rose (with level: was never back up to it, however little
-        each look brought), or its signal collapsed, the looks), or None if it cannot be read."""
+        each look brought), or its signal collapsed, the looks, how much lower than where it levelled off was back up),
+        or None if it cannot be read."""
         p = self.p
         xs = yield from self.intra(self.EASE_N)
         if len(xs) < 2:
@@ -4905,7 +5504,7 @@ class Recenter(CavitySteps):
             looks.append([round(self.mA(self.I), 4), round(m, 4)])
             at.append((self.I, m))
             if m < 0.5 * base:  # (its SHG lock lost, or it hopped)
-                return base, best, None, looks
+                return base, best, None, looks, 2 * rise
             if m > best + rise:
                 if m - best > 4 * rise:
                     step = min(2 * step, max(big, unit))
@@ -4913,10 +5512,10 @@ class Recenter(CavitySteps):
             else:
                 flat, step = flat + 1, unit
         if not up() or best_i is None and level is None:
-            return base, best, None, looks
+            return base, best, None, looks, 2 * rise
         flat_at = min(_median([m for _, m in at[best_k:]]), best)  # (where it levelled off)
         back = max(flat_at - 2 * rise, level if level is not None else -math.inf)
-        return base, best, next((i for i, m in at if m >= back), None), looks
+        return base, best, next((i for i, m in at if m >= back), None), looks, 2 * rise
 
     def mend(self):
         """The SHG peak fell below catch_min of the optimum's (the piezo moved the mode away from the current): the
@@ -5004,6 +5603,16 @@ class Recenter(CavitySteps):
                 summary = (f"kept off the edge of its mode: its {what} {dips} and {comes} back up by itself, time and "
                            f"again; the current {k['from']:.3f} → {k['to']:.3f} mA ({k['to'] - k['from']:+.3f}), the "
                            f"way that mended it last time, its locks on")
+            elif k["way"] and self.keep_hand:  # (as by hand: keep_by_hand)
+                top = k.get("top")
+                summary = ((f"kept off the edge of its mode: its {what} had dipped {100 * k['dip']:.1f} %"
+                            if k["mended"] else
+                            f"its {what} was {100 * k['dip']:.1f} % below what it should be, and {k['why']}, not its "
+                            f"mode's doing")
+                           + f"; the current {k['from']:.3f} → {k['to']:.3f} mA ({k['to'] - k['from']:+.3f}), its "
+                           f"locks on"
+                           + (f", {top - k['to']:.3f} mA below the top end of its mode" if top is not None else "")
+                           + (", and it is back up" if k["mended"] else ""))
             elif k["mended"] and k["way"]:
                 summary = (f"kept off the edge of its mode: its {what} had dipped {100 * k['dip']:.1f} %, the current "
                            f"{k['from']:.3f} → {k['to']:.3f} mA ({k['to'] - k['from']:+.3f}), its locks on, and "
@@ -5015,8 +5624,9 @@ class Recenter(CavitySteps):
                            f"and {k['why']} ({k['to']:.3f} mA): not kept off the edge of its mode; its temperature, "
                            f"or its nominal current, wants adjusting")
             else:
-                summary = (f"its {what} {be} {100 * k['dip']:.1f} % below what it should be, and {k['why']}: not its "
-                           f"mode's doing; the current back at {k['from']:.3f} mA")
+                summary = (f"its {what} {be} {100 * k['dip']:.1f} % below what it should be, and {k['why']}: "
+                           + ("looked at again before long" if k.get("unsure") else "not its mode's doing")
+                           + f"; the current back at {k['from']:.3f} mA")
         elif self.upkeeping and self.upkept is not None:
             a, top, b, back = self.upkept
             summary = (f"the top of its mode not found within {self.UP_MAX:g} mA: left at {b:.3f} mA" if top is None

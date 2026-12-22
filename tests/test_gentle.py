@@ -41,7 +41,7 @@ def test_as_it_comes_its_modes_edges_are_not_looked_for():
 def test_a_reset_comes_down_from_above_and_stops_at_the_highest_clean_current_of_its_mode():
     """As by hand, its SHG scan watched: up 3 mA, down a mA at a time, then slowly, a look at its SHG sweep at each step
     where it is on its right mode. The first that is clean is the top end of the mode: there it stays, two steps in, and
-    goes no lower; its other edge is not looked for."""
+    goes no lower; its other edge is not looked for. (The last of it, a tap at a time: test_taps.py.)"""
     b, lock = stuck_bench()
     p = gently(optimum(b, kv=400.0, i_window=0.7))
     b, rec, r = recover(b.laser, b.target, p, cavity=True, bench=b)
@@ -49,12 +49,16 @@ def test_a_reset_comes_down_from_above_and_stops_at_the_highest_clean_current_of
     assert b.laser.m == 0 and lock.locked() and abs(b.off_mhz()) < 1 and b.single_mode()
     assert rec.resets_done == 1 and rec.tries == 0
     w = b.writes(CURRENT)
-    down = w[w.index(max(w)):]
-    assert max(w) == pytest.approx(I0 + 3.0) and down == sorted(down, reverse=True)
     caught = r.result.record["reset"][0]["points"][-1][0]
     top = comes_on_at(b.laser, V0)
     assert top - 1.5 * p.step < caught <= top + 1e-6  # (at the first step on it: its SHG peak as it should be there)
-    assert b.act == pytest.approx(caught - Recenter.GO_IN * p.step, abs=1e-3) and min(down) == pytest.approx(b.I)
+    k = w.index(max(w))
+    low = w.index(min(w[k:]), k)
+    assert max(w) == pytest.approx(I0 + 3.0) and w[k:low + 1] == sorted(w[k:low + 1], reverse=True)
+    assert b.act == pytest.approx(caught - Recenter.GO_IN * p.step, abs=1e-3) and w[low] == pytest.approx(b.I)
+    # (its current up once more, to see where a second mode shows: nowhere in its window, and back)
+    assert max(w[low:]) == pytest.approx(rec.i_hi) and rec.tapped == (pytest.approx(b.act), None, None)
+    assert any(n.startswith("its SHG sweep stays clean up to ") for n in rec.notes), rec.notes
     assert r.result.summary.startswith(f"relocked, back on its right mode by a reset (the piezo to 70.00 V, the "
                                        f"current up 3 mA and down to {b.act:.2f} mA), the piezo 70.00 → "), \
         r.result.summary
@@ -69,10 +73,12 @@ def low_reads(monkeypatch, factors=LOW):
     peaks) as it is: a narrow peak sampled about a sample wide."""
     factors = list(factors)
 
-    def read(self, why):
-        q = yield from QUALITY(self, why)
+    def read(self, why, keep=True):
+        q = yield from QUALITY(self, why, keep)
         if q is not None and factors:
-            self.q = q = q * factors.pop(0)
+            f, m = factors.pop(0), self.last_sweep
+            self.q = q = q * f
+            m.top, m.kept, m.between = m.top * f, m.kept * f, m.between * f
             walk = self.record.get("walk")
             if walk:
                 walk[-1][3] = self.fair(q)
@@ -227,28 +233,44 @@ def test_a_keeping_that_lost_its_signal_is_not_tried_again_for_an_hour_then_two(
 def test_a_keeping_probes_no_further_than_its_laser_has_taught_it():
     """Sirius's mode is 0.02 mA wide where it runs; a keeping moved its current 0.05 mA either way to see which way
     its signal came back up, and lost its signal for it 30 times in three days. What a keeping finds is kept
-    (HopParams.keep_probe): its mode narrow, that wide; lost moving the current, half as far."""
-    from test_keep import keeping, only_the_current, shg_bench
+    (HopParams.keep_probe): its mode narrow, that wide; lost moving the current, half as far. So with its fringes
+    watched, or with probe; its SHG signal watched, it is done as by hand (test_taps.py), and nothing of it learned."""
+    from test_keep import Fringed, keeping, shg_bench
 
+    for learned, far in ((0.01, 0.01), (0.0, Recenter.KEEP_PROBE)):
+        b = Fringed(1, way=1)
+        b.p.keep_probe = learned
+        alarm = b.watch.alarm(b.rig.t, b.p.keep_dip)
+        r, rec = keeping(b.rig, b.p, alarm, cavity=False)
+        assert rec.KEEP_PROBE == pytest.approx(far) and rec.KEEP_PROBES == (1,)  # (nothing learned yet: as it comes)
+        assert r.state == "done", r.error
+        w = b.rig.dlc.written("laser1:dl:cc:current-set")
+        if not (rec.kept or {}).get("mended"):  # (so small a probe did not tell: put back, nothing further tried)
+            assert max(abs(x - I0) for x in w) <= far + 1e-9
+    # so small a step that it does not tell: the next one twice as far (it only ever got smaller: Sirius's stuck at
+    # 0.005 mA, and two hundred keepings in a row found that the current made no difference)
+    for learned, then in ((0.005, 0.01), (0.03, Recenter.KEEP_PROBE)):
+        b = Fringed(2, into=0.0)
+        b.p.keep_probe = learned
+        alarm = {"signal": "fringes", "base": 1.03, "level": 1.0, "noise": 0.001, "dip": 0.03, "trend": 0.0, "way": 0}
+        r, rec = keeping(b.rig, b.p, alarm, cavity=False)
+        assert r.state == "done" and rec.kept["why"] == "the current makes no difference"
+        assert rec.learned["keep_probe"] == pytest.approx(then)
     rig, locked, p, alarm = shg_bench(1, way=1, keep=True, keep_probe=0.01)
     r, rec = keeping(rig, p, alarm)
-    assert rec.KEEP_PROBE == pytest.approx(0.01) and rec.KEEP_PROBES == (1,)
-    w = only_the_current(rig)
-    assert r.state == "done", r.error
-    if not (rec.kept or {}).get("mended"):  # (so small a probe did not tell: put back, nothing further tried)
-        assert max(abs(x - I0) for x in w) <= 0.01 + 1e-9
-    rig, locked, p, alarm = shg_bench(1, way=1, keep=True)
+    assert rec.KEEP_PROBE == pytest.approx(0.01) and rec.KEEP_PROBES == Recenter.KEEP_PROBES  # (with probe: twice and
+    #                                                                                  four times as far, as before)
+    rig, locked, p, alarm = shg_bench(1, way=1, keep=True, keep_probe=0.005, probe=False)
     r, rec = keeping(rig, p, alarm)
-    assert rec.KEEP_PROBE == pytest.approx(Recenter.KEEP_PROBE)  # (nothing learned yet: as it comes)
-    rig, locked, p, alarm = shg_bench(1, way=1, keep=True, probe=True)
-    r, rec = keeping(rig, p, alarm)
-    assert rec.KEEP_PROBES == Recenter.KEEP_PROBES  # (with probe: twice and four times as far, as before)
+    assert r.state == "done" and rec.kept["mended"] and rec.KEEP_PROBE == Recenter.KEEP_PROBE  # (as by hand)
 
 
-def test_a_keeping_that_loses_it_moving_the_current_has_the_next_ones_go_half_as_far():
+@pytest.mark.parametrize("probe", [True, False], ids=["probe", "as by hand"])
+def test_a_keeping_that_loses_it_moving_the_current_has_the_next_ones_go_half_as_far(probe):
+    """(As by hand, how far it goes is not learned: up a little first. That it was lost so is told all the same.)"""
     from test_keep import keeping, shg_bench
 
-    rig, locked, p, alarm = shg_bench(1, way=1, keep=True)
+    rig, locked, p, alarm = shg_bench(1, way=1, keep=True, probe=probe)
     laser, state = rig.laser, {"n": 0}
 
     def also(t, e):  # (on the way, its mode gives way: it hops, its cavity lock catches another peak)
@@ -261,8 +283,8 @@ def test_a_keeping_that_loses_it_moving_the_current_has_the_next_ones_go_half_as
     rig.also = also
     r, rec = keeping(rig, p, alarm)
     assert r.state == "failed" and rec.keep_lost
-    assert rec.learned["keep_probe"] == pytest.approx(0.5 * Recenter.KEEP_PROBE)
-    rig, locked, p, alarm = shg_bench(1, way=1, keep=True)
+    assert rec.learned.get("keep_probe") == (pytest.approx(0.5 * Recenter.KEEP_PROBE) if probe else None)
+    rig, locked, p, alarm = shg_bench(1, way=1, keep=True, probe=probe)
     locked.knock(30.0)  # (not locked before anything was moved: not the keeping's doing)
     r, rec = keeping(rig, p, alarm)
     assert r.state == "failed" and not rec.keep_lost and "keep_probe" not in rec.learned

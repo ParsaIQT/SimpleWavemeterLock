@@ -59,6 +59,14 @@ def broad_between_modes(b):
     b.laser.freq = read
 
 
+def parked(b, far: float = 0.04):
+    """On its right mode, alone and on target, its current just below the top end of it (as comes_on_at has that, to
+    0.005 mA): a tap of its is 0.005 mA here, for its current is trimmed in steps of 0.1."""
+    top = comes_on_at(b.laser, b.V)
+    assert b.laser.m == 0 and b.single_mode() and top - far < b.act <= top + 0.005, (b.laser.m, b.act, top)
+    return top
+
+
 # ------------------------------------------------------------- as by hand
 def test_its_current_sunk_it_is_brought_back_to_the_top_end_of_its_mode_not_to_where_it_sank():
     b, lock = near_bench(seed=41)
@@ -66,9 +74,9 @@ def test_its_current_sunk_it_is_brought_back_to_the_top_end_of_its_mode_not_to_w
     ran = sinks(b)
     rec, r = from_where_it_ran(b, p, (V0, ran))
     assert r.state == "done", r.error
-    assert b.laser.m == 0 and abs(b.off_mhz()) < p.off_target() and b.single_mode() and lock.shg_state()[0] == 5
-    top = comes_on_at(b.laser, b.V)
-    assert top - 0.35 < b.act <= top and b.act > ran + 0.5  # (a step for its look, two in; and where it hops, far)
+    assert abs(b.off_mhz()) < p.off_target() and lock.shg_state()[0] == 5
+    parked(b)
+    assert b.act > ran + 0.5  # (and where it hops, far)
     assert rec.hop_side() == 1 and rec.panics == 0
 
 
@@ -83,8 +91,9 @@ def test_it_goes_on_down_until_its_shg_sweep_is_clean():
     rec, r = from_where_it_ran(b, p, (V0, sinks(b)))
     assert r.state == "done", r.error
     on = [i for i, e, *_ in r.result.record["reset"][0]["points"] if e is not None and abs(e) < 700]
-    assert b.laser.m == 0 and b.single_mode() and len(on) >= 2, on  # (on its mode before it was clean)
-    assert b.act < max(on) - 0.1 and b.act > comes_on_at(b.laser, b.V) - 0.35
+    assert len(on) >= 2, on  # (on its mode before it was clean)
+    parked(b)
+    assert b.act < max(on) - 0.1
 
 
 @pytest.mark.parametrize("where", [-0.3, 0.0], ids=["low on its mode", "in the middle of it"])
@@ -95,9 +104,9 @@ def test_recenter_now_parks_it_so_too(where):
     runs_at(b, I0 + where)
     b, rec, r = recover(b.laser, b.target, p, bench=b, quick=False)
     assert r.state == "done", r.error
-    assert b.laser.m == 0 and abs(b.off_mhz()) < p.off_target() and b.single_mode()
-    top = comes_on_at(b.laser, b.V)
-    assert top - 0.35 < b.act <= top and b.act > I0 + 0.05, (b.act, top)
+    assert abs(b.off_mhz()) < p.off_target()
+    parked(b)
+    assert b.act > I0 + 0.05
     assert any(n.startswith("parked as by hand: the current ") for n in rec.notes), rec.notes
 
 
@@ -109,9 +118,8 @@ def test_parked_far_from_its_target_it_is_parked_again_there():
     sinks(b)
     b, rec, r = recover(b.laser, b.target, p, bench=b)
     assert r.state == "done", r.error
-    assert b.laser.m == 0 and abs(b.off_mhz()) < p.off_target() and b.single_mode()
-    top = comes_on_at(b.laser, b.V)
-    assert top - 0.35 < b.act <= top and rec.reparked >= 1
+    assert abs(b.off_mhz()) < p.off_target() and rec.reparked >= 1
+    parked(b)
     assert any("parked again here, as by hand" in n for n in rec.notes), rec.notes
 
 
@@ -153,10 +161,15 @@ def test_walked_to_the_low_end_of_its_mode_it_is_brought_up_to_its_top():
     assert rig.act - i > 1.0
 
 
-def test_its_feedforward_switched_off_the_recovery_moves_its_current_along_as_it_tunes_it():
+def test_its_feedforward_switched_off_the_recovery_moves_its_current_along_as_it_tunes_it(monkeypatch):
     """Its DLC pro's feedforward is off while this program recovers it (Engine._take_ff; its factor told: ff): the piezo
     walked onto the target, the current goes along by the factor, as the feedforward is for: which currents its mode
     holds over goes with its frequency."""
+    def left(self):  # (its walk alone: the last of its current, as by hand, left out)
+        return True
+        yield
+
+    monkeypatch.setattr(Recenter, "tap_top", left)
     ends = {}
     for ff in (0.0, -0.1):
         b, lock = near_bench(seed=44)
@@ -227,18 +240,19 @@ def test_not_lasing_with_its_seed_photodiode_fooled_it_is_found_out_all_the_same
     rec, r = from_where_it_ran(b, p, (V0, I0))
     assert b.laser.lasing and rec.panics == 1, rec.notes
     assert any("and its SHG sweep flat: it does not lase, though its seed power is as usual" in n for n in rec.notes)
-    assert r.state == "done" and b.laser.m == 0 and b.single_mode(), r.error
-    top = comes_on_at(b.laser, b.V)
-    assert top - 0.35 < b.act <= top  # (and its current, back down from up there, parked as by hand)
+    assert r.state == "done", r.error
+    parked(b)  # (and its current, back down from up there, as by hand)
 
 
 @pytest.mark.parametrize("how", ["dark", "hops"])
 def test_its_light_lost_as_its_current_is_eased_it_is_not_relocked(how, monkeypatch):
     """Its SHG cavity locked, its current is eased down a little to see whether its signal rises; that lost it (0.002 V
-    left of 0.21), and it was handed back as relocked. Now it is caught again, or it is said that it failed."""
+    left of 0.21), and it was handed back as relocked. Now it is caught again, or it is said that it failed. (With
+    probe: as it comes, it is not eased down any more, but up first, and not at all where its sweep has just said where
+    to leave it.)"""
     b, lock = near_bench(seed=41)
-    p = free(b, opt_shg=b.shg_usual / 0.93)  # (its signal a little low: eased, to see)
-    ran = sinks(b)
+    p = HopParams.from_dict({**free(b, opt_shg=b.shg_usual / 0.93).to_dict(), "probe": True})  # (its signal a little
+    ran = sinks(b)  # low: eased, to see)
     rising, lost = Recenter.rising, []
 
     def loses(self, big, level=None):
@@ -254,7 +268,35 @@ def test_its_light_lost_as_its_current_is_eased_it_is_not_relocked(how, monkeypa
     monkeypatch.setattr(Recenter, "rising", loses)
     rec, r = from_where_it_ran(b, p, (V0, ran))
     assert lost
+    not_taken_for_relocked(b, lock, p, rec, r)
+
+
+def not_taken_for_relocked(b, lock, p, rec, r):
     if r.state == "done":
         assert abs(b.off_mhz()) < p.off_target() and b.single_mode() and lock._intra_now() > 0.8 * b.shg_usual
     assert any("its light went as the current was eased off the top of its mode" in n or "it hopped meanwhile" in n
                for n in rec.notes), rec.notes
+
+
+@pytest.mark.parametrize("how", ["dark", "hops"])
+def test_its_light_lost_as_its_current_goes_up_a_little_to_see_it_is_not_relocked(how, monkeypatch):
+    """The same as it comes: a laser still on its mode, its SHG cavity relocked, its signal low. Its current goes up
+    first; if that loses it, it is caught again, or it is said that it failed."""
+    b, lock = near_bench(seed=41)
+    p = free(b, opt_shg=b.shg_usual / 0.93, shg_lock=b.shg_usual / 0.93)
+    b.dlc.params["laser1:nlo:shg:lock:lock-enabled"] = False
+    look, at = Recenter.shg_look, []
+
+    def loses(self):
+        at.append(self.I)
+        if len(at) == 2:
+            if how == "dark":
+                b.dlc.params["laser1:nlo:shg:lock:lock-enabled"] = False
+            b.laser.nudge(-2.3)
+            b.laser.lase(b.V, b.act)
+        return (yield from look(self))
+
+    monkeypatch.setattr(Recenter, "shg_look", loses)
+    b, rec, r = recover(b.laser, b.target, p, bench=b, quick=True)
+    assert at[1] == pytest.approx(at[0] + Recenter.PUSH * rec.p.tap)
+    not_taken_for_relocked(b, lock, p, rec, r)

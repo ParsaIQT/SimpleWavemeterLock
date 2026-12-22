@@ -95,6 +95,8 @@ class CavitySteps:
     LOCK_S = 20.0       # s for the cavity lock to report locked
     PEAK_LOOKS = 4      # scans looked at, at most, to tell the right cavity peak
     SETTLE_S = 0.5      # s after starting a scan or changing a scope channel, for fresh traces
+    NEXT_V = 0.01       # V: two SHG sweeps no further apart than this (and a tap of the current): equally tall
+    TALL = (1.15, 1.25)  # an SHG resonance scanned over its signal locked: up to this it may be, over that it is not
     FALC_TOL = 0.002    # V: an error-signal DC level within this (or within 3 times its scatter) is left alone
     FALC_NOISE = 0.0003  # V: the scatter of a look at the DC level taken to be at least this
     FALC_TRACES = 3     # traces per look at the DC level (their median)
@@ -116,7 +118,9 @@ class CavitySteps:
         self.top_seen = 0.0        # V: the tallest resonance in an SHG sweep in this recovery
         self.shg_key = "y"         # the SHG scope's channel with the intra-cavity signal
         self.shg_scanning = False
+        self.scope_votes = 3 * self.p.shg_keeps  # its SHG scope keeps its peaks (> 0; < 0: samples at points): votes
         self.last_sweep = None
+        self.swept = []            # the last few, each taken next to the one before: [(sweep, set mA, V)]
         self.orig = {}             # what the controller had when the recovery began
         self.relock_mode = "plain"
         self.scan_after_unlock = False
@@ -294,6 +298,7 @@ class CavitySteps:
             self.note("cannot read the SHG cavity's intra-cavity signal: no more SHG checks")
             return None
         m = cavity.sweep(y, scan)
+        self.true_top(m)
         self.last_sweep = m
         self._last_trace = y
         if self.sweep_lases(m):
@@ -302,6 +307,36 @@ class CavitySteps:
         elif check and self.flat_is_dark():
             yield from self.dark()
         return m
+
+    def true_top(self, m):
+        """The true height of SHG sweep m's tallest resonance (m.top), as its scope shows it: between samples, or its
+        highest sample where the scope keeps its peaks. Its sweeps say so (cavity.scope_keeps), one by itself, or two to
+        four taken one next to the other (a tap of the current apart at most, the piezo what goes with that (NEXT_V):
+        further, over the top end of its mode, its resonance is not as tall as it was); or its top between samples is
+        taller than a resonance can be (TALL: no taller than its signal locked, much), and its highest sample is not.
+        They vote on it, the last few outvoting an odd one; two of them the same way, and it is learned
+        (HopParams.shg_keeps). How that compares with the signal locked (shg_ratio) was learned the other way until
+        then: not known, there."""
+        run = self.swept
+        if not (m.seen and run and abs(run[-1][2] - self.V) <= self.NEXT_V
+                and abs(run[-1][1] - self.I) <= 0.05 * self.p.step + 1e-9):
+            run = []
+        self.swept = run = (run + [(m, self.I, self.V)])[-4:] if m.seen else []
+        locked = max(self.p.shg_lock, self.p.opt_shg)
+        if m.keeps is None and locked > 0 and m.kept <= self.TALL[0] * locked and m.between > self.TALL[1] * locked:
+            m.keeps = True
+        for n in range(2, len(run) + 1):
+            if m.keeps is None:
+                m.keeps = cavity.scope_keeps([x.kept for x, *_ in run[-n:]], [x.between for x, *_ in run[-n:]])
+        if m.keeps is not None:
+            self.scope_votes = max(min(self.scope_votes + (1 if m.keeps else -1), 3), -3)
+            keeps = 1 if self.scope_votes > 1 else -1 if self.scope_votes < -1 else 0
+            if keeps and keeps != self.learned.get("shg_keeps", self.p.shg_keeps):
+                self.learned["shg_keeps"] = keeps
+        if self.scope_votes > 0:
+            m.top = m.kept
+        if self.ratio_read != (self.scope_votes > 0):  # (its ratio, read the other way: not known)
+            self.ratio_read, self.ratio, self.ratio_known, self.top_best = self.scope_votes > 0, 1.0, 0.0, 0.0
 
     def sweep_lases(self, m) -> bool:
         """Does SHG sweep m show the laser lasing: a resonance at least a tenth as tall as they are (the tallest
@@ -362,7 +397,8 @@ class CavitySteps:
 
     def lock_shg(self):
         """Lock the SHG cavity: its intra-cavity signal must come up (and not be dipping, as at the top of its
-        mode: more than DIP below usual, ease_down eases the current off the top first), and as high as usual
+        mode: more than DIP below usual, ease_down eases the current off the top first; as by hand, ease_by_hand sees to
+        it, unless its sweep has just told where to park it: tap_top), and as high as usual
         (as learned while it ran, else where it was locked when the recovery began; the catch: within
         1 - catch_min of the optimum's):
         if not, the master is not single-mode, whatever its sweep looked like (self.doubt),
@@ -397,8 +433,11 @@ class CavitySteps:
             self.note(self.relock_trouble)
             self.doubt = True
             return False
-        if not usual or top < (1 - self.DIP) * usual:  # (at the top of its mode it dips, a hop next: off the top)
-            was, top = top, (yield from self.ease_down(top))
+        parked = self.tapped is not None and self.tapped[1] is not None  # (its scan has just said where its top end is)
+        if not parked and (self.by_hand() or not usual or top < (1 - self.DIP) * usual):
+            # (at the top of its mode it dips, a hop next: off the top; as by hand, up first to see: its low end is as
+            # near, for all that is known)
+            was, top = top, (yield from (self.ease_by_hand(top, usual) if self.by_hand() else self.ease_down(top)))
             if top < 0.5 * was:
                 self.relock_trouble = (f"the SHG cavity locked ({was:.3f} V), and its light went as the current was "
                                        f"eased off the top of its mode ({top:.3f} V, the current back where it was"
@@ -446,7 +485,8 @@ class CavitySteps:
         if s is not None and s.seen and s.top > 0 and top > s.floor:  # (single-mode here, the catch's or the walk's)
             r = s.top / (top - s.floor)  # its sweep's peak, as a share of the signal locked (both above the floor)
             if 0.2 <= r <= 5.0:  # (another scale on the scope, say: the catch compares with the optimum's so)
-                self.learned["shg_ratio"] = round(r if not self.p.shg_ratio else 0.7 * self.p.shg_ratio + 0.3 * r, 4)
+                known = self.ratio_known
+                self.learned["shg_ratio"] = round(r if not known else 0.7 * known + 0.3 * r, 4)
         return True
 
     # ----------------------------------------------------------- handing back
@@ -1297,7 +1337,17 @@ def setup_report(client, laser: int, hop, lp, model=None, taken: float = 0.0) ->
             add("info", "whether the master lases is told by the SHG sweep too: flat (no resonance), it does not, "
                         "whatever its seed power says (a master that does not lase still sends its TA broadband "
                         "light); then the current jumps up until the sweep shows resonances again")
-            if hop.ease_step > 0:
+            hand, top = hop.how(model=model is not None) == "catch" and not hop.probe, mh.Recenter
+            if hand and hop.ease_step > 0:
+                add("info", f"over the top end of its mode a second mode begins, and its SHG signal locked falls below "
+                            f"what the mode gives, more with every {hop.tap:g} mA; off the low end its light is gone "
+                            f"at once. So relocked, its signal more than {100 * CavitySteps.DIP:.0f} % below usual "
+                            f"(and not just parked with its SHG sweep, below), the current goes up "
+                            f"{top.PUSH * hop.tap:g} mA first (up to {top.PUSHES[-1] * hop.tap:g} mA, while that does "
+                            f"not tell): its signal falls, and it comes down until it is back up, and is left "
+                            f"{hop.upkeep_back:g} mA below that; it rises, and it goes on up to that end; neither, it "
+                            f"goes back where it was")
+            elif hop.ease_step > 0:
                 add("info", f"at the top of its mode a second mode begins, and its SHG signal locked dips below what "
                             f"the mode gives (a hop comes next): relocked, its signal more than "
                             f"{100 * CavitySteps.DIP:.0f} % below usual, the current goes down {hop.ease_step:g} mA at "
@@ -1325,10 +1375,14 @@ def setup_report(client, laser: int, hop, lp, model=None, taken: float = 0.0) ->
                 f"Not caught in {hop.catch_tries} goes, the same from where it was last on target as it should be "
                 f"(within the last 15 min; else from the optimum's piezo voltage) + and - {hop.pc_try:g} V; then "
                 f"the piezo onto the target in moves of {mh.Recenter.WALK_FAR * hop.walk_step:g} V at most, "
-                f"smaller towards the end. On its right mode, single-mode and on target it is left as it is: its "
-                f"current is not parked at the top end of its mode, nor trimmed for a peak one sweep reads low "
-                f"(More settings: Look for the edges of its mode). Not to be had at all: the mode it is on walked "
-                f"onto the target instead (walk)")
+                f"smaller towards the end."
+                + (f" There, the last of its current, as with the arrow keys, its SHG sweep looked at after each: up "
+                   f"{hop.step:g} mA at a time until a second mode shows, then down {hop.tap:g} mA at a time until its "
+                   f"peak is at its best again, the top end of its mode, and left {hop.upkeep_back:g} mA below that."
+                   if hop.shg else "")
+                + " On its right mode, single-mode and on target it is left as it is"
+                + (" (Recenter now: its current parked so, all the same)" if hop.shg else "")
+                + ". Not to be had at all: the mode it is on walked onto the target instead (walk)")
         else:
             add("info",
                 f"catch, as by hand: back onto the right mode (the one it was on target on before it hopped) by "

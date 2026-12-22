@@ -980,9 +980,11 @@ class SimLocked:
         self.shg_slope, self.shg_i0 = 0.0, None  # locked, its signal goes with its master's power too: this part of
         #                                          it a mA of its current from shg_i0 (None: where it is first read)
         self.shg_noise = 0.003  # V rms: a reading of its intra-cavity signal's
+        self.shg_least = 0.6    # its SHG lock holds while its master's main mode has this part of its power at least
         self.collapse = collapse
         self.shg_phase = self.rng.random()
-        self.shg_jitter = 0.0   # rms: each sweep shows its resonances this much taller or shorter (a real one, ±7 %)
+        self.shg_jitter = 0.0   # rms: each sweep shows its resonances this much taller or shorter (a real one, ±1 %)
+        self.shg_keeps = False  # its SHG scope keeps its peaks: each sample the most since the last (a DLC pro's does)
         self.scan_owned = False  # its lock enabled, it refuses its scan being switched (as the 739 nm one's seemed to)
         d = dlc.params
         d.update({
@@ -1334,7 +1336,7 @@ class SimLocked:
             if not self._get("nlo:shg:lock:lock-enabled"):
                 return 0, "off"
             comps = self._comps()
-            if not comps or max(p for p, _ in comps) < 0.6 or self._broad(comps):
+            if not comps or max(p for p, _ in comps) < self.shg_least or self._broad(comps):
                 return 6, "relocking"
             return 5, "locked"
 
@@ -1396,10 +1398,16 @@ class SimLocked:
             scanning = self._get("nlo:shg:scan:enabled") and self.shg_state()[0] != 5
             rows = []
             g = 1.0 + self.rng.gauss(0.0, self.shg_jitter) if self.shg_jitter else 1.0
-            for k in range(self.N):
+
+            def at(k):
                 t = k / self.N
-                s = s0 + amp * ((2 * t if t < 0.5 else 2 - 2 * t) - 0.5) if scanning else s0
+                return s0 + amp * ((2 * t if t < 0.5 else 2 - 2 * t) - 0.5) if scanning else s0
+
+            for k in range(self.N):
+                s = at(k)
                 y = self._intra(s, comps)
+                if self.shg_keeps and scanning and y > self.shg_floor + 0.01 * self.shg_h:  # (the most in its share)
+                    y = max(y, *(self._intra(at(k + d / 10), comps) for d in range(-5, 6)))
                 rows.append((s, (y if g == 1.0 else self.shg_floor + g * (y - self.shg_floor))
                              + self.rng.gauss(0.0, 0.003)))
             if self.shg_state()[0] == 5:

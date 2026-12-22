@@ -406,6 +406,7 @@ def notes(e, n: int) -> str:
                   "its fringes on the wavemeter (not read in detail yet)")
             text += (f"\nkept off the edge of its mode: {by} watched while it runs locked; dipped {100 * hop.keep_dip:g} "
                      f"% (a second mode beginning), its current is trimmed, its locks on"
+                     + (", as by hand: up a little first" if hop.shg and not hop.probe else "")
                      + (f"; done {ch.watch.kept_n} time{'s' if ch.watch.kept_n != 1 else ''} since the program started"
                         if ch.watch.kept_n else "")
                      + (f"; what is left of its fringes: {ch.fringes:.3f}" if ch.fringes is not None and not hop.shg

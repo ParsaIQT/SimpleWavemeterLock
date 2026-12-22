@@ -248,6 +248,7 @@ def test_hop_dialog_keeping_its_mode_and_ramped_sweeps(app):
     assert d.params() == HopParams(enabled=True)
     d.keep.setChecked(True)
     assert "begins to lase as well" in d.keep.toolTip() and "fringes on the wavemeter fade" in d.keep.toolTip()
+    assert "up a little first" in d.keep.toolTip() and "as with the arrow keys" in d.ease_step.toolTip()
     assert "step" in d.smooth.toolTip() and "as it comes" in d.smooth.toolTip()
     d.keep_dip.setValue(3.5)
     d.keep_back.setValue(0.03)
@@ -351,12 +352,13 @@ def test_hop_dialog_offers_the_lasers_model(app):
 def test_hop_dialog_shows_the_optimum_and_takes_it(app):
     from wmlock.engine import Channel
 
-    ch = Channel(7, {"hop": {"enabled": True, "cavity": True, "shg": True, "i_nom": 150.0, "shg_ratio": 0.98}})
+    ch = Channel(7, {"hop": {"enabled": True, "cavity": True, "shg": True, "i_nom": 150.0, "shg_ratio": 0.98,
+                             "shg_keeps": 1}})
     ch.device = "192.168.1.20"
     taken = []
     d = gui.HopDialog(None, ch, take=lambda shg=None: taken.append(shg))
     assert d.optimum.text().startswith("not taken: taken when Relock is first clicked")
-    assert "SHG peak in a sweep 0.98 of the signal locked" in d.learned.toolTip()
+    assert "its SHG scope keeps its peaks, SHG peak in a sweep 0.98 of the signal locked" in d.learned.toolTip()
     take = next(b for b in d.findChildren(QtWidgets.QPushButton) if b.text() == "Take now")
     take.click()
     d.shg.setChecked(False)
@@ -373,7 +375,7 @@ def test_hop_dialog_shows_the_optimum_and_takes_it(app):
     p = d.params()
     assert p.catch_min == 0.85 and p.pc_try == 20.0 and p.opt_shg == 1.231 and p.i_nom == 150.31
     assert (p.reset_up, p.reset_slow, p.reset_tries, p.ease_step, p.upkeep, p.upkeep_back) == (3.0, 1.0, 2, 0.001, 0.0,
-                                                                                              0.02)
+                                                                                              0.005)
     d.reset_up.setValue(2.5)
     d.reset_tries.setValue(3)
     d.ease_step.setValue(0.002)

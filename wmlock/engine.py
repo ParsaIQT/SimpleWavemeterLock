@@ -1523,14 +1523,16 @@ class Engine:
 
     def _kept(self, ch: Channel, r: Runner, keeping: dict):
         """A keeping is over: its watch told how it went (mended: not again for a moment; not: not for a while,
-        longer each time; the current made no difference: the signal is taken for what it is now)."""
+        longer each time; the current made no difference: the signal is taken for what it is now, unless that is so
+        low that it need not mean anything: unsure)."""
         k = r.rec.kept or {}
         done = r.state == "done"
         mended = done and bool(k.get("mended"))
         edge = k.get("edge", "") if done else ""
         lost = not done and bool(getattr(r.rec, "keep_lost", False))
-        ch.watch.kept(time.monotonic(), mended, k.get("way", 0), rebase=done and not mended and not edge,
-                      level=k.get("level"), lost=lost)
+        ch.watch.kept(time.monotonic(), mended, k.get("way", 0),
+                      rebase=done and not mended and not edge and not k.get("unsure"), level=k.get("level"), lost=lost,
+                      met=done and bool(k.get("met")))
         probe = r.rec.learned.get("keep_probe")  # (how far its next ones move its current: its mode narrow, or lost)
         if probe and probe != ch.hop.keep_probe:
             ch.hop.keep_probe = probe
@@ -1538,8 +1540,9 @@ class Engine:
         ch.keep_edge = edge
         ch.keep_said, ch.keep_t = (r.result.summary if done else f"its mode not kept: {r.error}"), time.monotonic()
         if lost:
-            ch.keep_said += (f" (moving its current lost it: no keeping for {fmt_time(ch.watch.wait)}, and its next "
-                             f"ones move it {ch.hop.keep_probe or Recenter.KEEP_PROBE:g} mA at most)")
+            ch.keep_said += (f" (moving its current lost it: no keeping for {fmt_time(ch.watch.wait)}"
+                             + (f", and its next ones move it {ch.hop.keep_probe or Recenter.KEEP_PROBE:g} mA at most)"
+                                if probe else ")"))
 
     def _refollow(self, ch: Channel, current):
         """A keeping is over, its wavemeter lock on as before: its Follow, set aside meanwhile, is back, from where

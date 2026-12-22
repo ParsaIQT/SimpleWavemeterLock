@@ -489,7 +489,7 @@ def test_setup_check_reads_only(quiet_demo):
         assert "watched with the DLC pro's recorder" in text
         assert [x for x in dlc.log[before:] if ":recorder:" not in x[0]] == []  # nothing written (by the check: its
         #                                                                       dropout monitor uses the recorder)
-        assert "after a hop, first a reset, as by hand" in text and "current goes down 0.001 mA at a time" in text
+        assert "after a hop, first a reset, as by hand" in text and "mA first (up to" in text
         assert "upkeep:" not in text
         from wmlock.modehop import HopParams
 

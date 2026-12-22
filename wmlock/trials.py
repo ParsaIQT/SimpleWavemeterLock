@@ -864,8 +864,9 @@ def keep_trial(kind: str, seed: int, hours: float = 6.0, keep: bool = True, rate
             out.unmended += done and not mended
             out.failed += not done
             out.notes.append(f"{(rig.t - t0) / 3600:.2f} h: " + (r.result.summary if done else r.error))
-            watch.kept(rig.t, mended, k.get("way", 0), rebase=done and not mended and not k.get("edge"),
-                       level=k.get("level"))
+            watch.kept(rig.t, mended, k.get("way", 0),
+                       rebase=done and not mended and not k.get("edge") and not k.get("unsure"), level=k.get("level"),
+                       lost=not done and rec.keep_lost, met=done and bool(k.get("met")))
     out.moved = rig.act - i_nom
     out.at_edge = rig.I <= lo + 0.1 or rig.I >= hi - 0.1
     out.off_rms = math.sqrt(state["sq"] / state["n"]) if state["n"] else 0.0

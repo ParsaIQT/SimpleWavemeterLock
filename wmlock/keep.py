@@ -7,18 +7,19 @@ with a growing part of the power (the map's lasers show it on about half their p
 ECDL.components, LaserModel.look). Two things show that second mode while the laser is still on target:
 
 - with an SHG stage, the intra-cavity signal of its SHG cavity, locked: the cavity resonates with the main mode
-  alone, so the signal falls by the part of the power the second mode takes (what the upkeep, and easing off the top
-  of its mode after a relock, go by: modehop.py);
+  alone, so the signal falls by the part of the power the second mode takes (what the upkeep goes by too, and a laser
+  relocked with its signal low: modehop.py). At the low end of its mode there may be no second mode, and no warning:
+  its light is just gone. So its current goes up first, and never down on suspicion (Recenter.trim_locked);
 - the wavemeter's interference patterns (its 'spectrum'): the second mode's fringes add to the first's, a little
   out of step, and the fringes fade (Fringes: how deep they are in each part of the pattern, over what they were,
   which neither the exposure nor a drift of the wavemeter's own changes).
 
 Level keeps such a signal: what it is as it should be (its baseline: a high quantile of its blocks' medians over the
 last hour, so that a dip of minutes does not drag it down, while a signal that rose is followed within a fifth of
-that), what it is now, its noise, and so how far it has dipped. ModeWatch has one for each signal of a channel and says when it is
-time to act (alarm), not more often than its last tries allow: a dip the current did not mend (the signal low for
-another reason: its TA weaker, the SHG cavity's alignment) is taken for how the signal is from then on (rebase), and
-looked into again only after a wait that doubles each time.
+that), what it is now, its noise, and so how far it has dipped. ModeWatch has one for each signal of a channel and
+says when it is time to act (alarm), not more often than its last tries allow: a dip the current did not mend (the
+signal low for another reason: its TA weaker, the SHG cavity's alignment) is taken for how the signal is from then on
+(rebase), and looked into again only after a wait that doubles each time.
 
 Nothing here touches the laser. numpy, if it is there, for the patterns (without it: the amplitudes' contrast).
 """
@@ -87,10 +88,10 @@ class Level:
             self.blocks.clear()
             self.prior = level
 
-    def rebase(self):
-        """What it is now is what it should be from now on (a dip the current did not mend: not its mode's
-        doing)."""
-        now = self.now()
+    def rebase(self, level: float | None = None):
+        """What it is now (level, if it was just looked at) is what it should be from now on (a dip the current did
+        not mend: not its mode's doing)."""
+        now = level if level is not None and level > 0 else self.now()
         self.reset(now if now is not None else self.prior)
 
     def feed(self, t: float, x: float):
@@ -246,15 +247,18 @@ class ModeWatch:
     alarm(now, dip): the signal that has dipped by `dip` (a fraction of its baseline) or more, and by ALARM_SD of its
     noise (over its last blocks: some twenty seconds; or SHARP times as deep on each of its last few readings: a
     few seconds), as {signal, base, level, noise, dip, trend, way: the way its current went that mended it last,
-    again: it dipped the last time too, and was back up by itself when looked at}; None: none has, or it is not
-    yet time (acted on a moment ago; or the last tries did not mend it: `wait` s, doubled each time, WAIT_MAX at
-    most). The engine then keeps the laser (modehop.Recenter.keep) and says how it went: kept(now, mended)."""
+    again: it dipped the last time too, and was back up by itself when looked at, soon: how many times in a row the
+    top end of its mode has come down to it, each within SOON of the last (it is on the move)}; None:
+    none has, or it is not yet time (acted on a moment ago; or the last tries did not mend it: `wait` s, doubled each
+    time, WAIT_MAX at most). The engine then keeps the laser (modehop.Recenter.keep) and says how it went: kept(now,
+    mended)."""
 
     ALARM_SD = 5.0     # a dip counts if it is this many times its level's noise
     SHARP = 3.0        # a dip this many times as deep as asked is not waited out: its last readings say so
-    GAP = 15.0         # s after a keeping that mended it before the next
+    GAP = 15.0         # s after a keeping that mended it before the next (or that left it at the top end of its mode)
     WAIT = 300.0       # s after one that did not: doubled each time in a row...
     WAIT_MAX = 7200.0  # ...up to this
+    SOON = 3600.0      # s: the top end of its mode has come down to it again within this: it is on the move
     LOST = 3600.0      # s after one that lost its signal, its lock or its mode moving the current: doubled each time
     LOST_MAX = 86400.0  # in a row, up to this (a laser that cannot be kept so is left alone)
 
@@ -266,6 +270,7 @@ class ModeWatch:
         self.idle = 0.0     # s the last look that found it back up by itself has it wait (0: the last one moved it)
         self.way = 0        # the way the current went that mended it last (+1 up, -1 down; 0: not known)
         self.kept_n = 0     # times it was kept (mended)
+        self.soon, self.met_t = 0, -math.inf  # keepings in a row for its top end come down to it, and when the last
         self.last = None    # what the last alarm said
 
     def reset(self, shg_prior: float | None = None):
@@ -309,18 +314,21 @@ class ModeWatch:
                 now_ = max(level.recent)
             if worst is None or d > worst["dip"]:
                 worst = {"signal": name, "base": level.base(), "level": now_, "noise": level.noise(),
-                         "dip": d, "trend": level.trend(), "way": self.way, "again": self.idle > 0}
+                         "dip": d, "trend": level.trend(), "way": self.way, "again": self.idle > 0,
+                         "soon": self.soon if now - self.met_t < self.SOON else 0}
         self.last = worst or self.last
         return worst
 
     def kept(self, now: float, mended: bool, way: int = 0, rebase: bool = False, level: float | None = None,
-             lost: bool = False):
+             lost: bool = False, met: bool = False):
         """How the keeping the alarm started went: mended (the current brought the signal back up; way: which way it
         went; 0: it was back up by itself, nothing moved: a signal that dips now and then is looked at less and less
         often, GAP doubled each time up to WAIT; level: what the signal is there, back up: what it should be at
         that current, from now on), or not (rebase: the current made no difference either way: the signal as it is
-        now is how it is; lost: moving the current lost its signal, its lock or its mode: not again for LOST, twice
-        as long each time in a row)."""
+        now is how it is; way, all the same: it was left at the top end of its mode, still short of what it should be:
+        the next need not wait as long, at first; lost: moving the current lost its signal, its lock or its mode: not
+        again for LOST, twice as long each time in a row). met: the top end of its mode had come down to where its
+        current was (counted: soon; found where it was left below, it is not on the move)."""
         if lost:
             self.wait = min(max(2 * self.wait, self.LOST), self.LOST_MAX)
             self.next = now + self.wait
@@ -333,7 +341,12 @@ class ModeWatch:
             for name, signal in self.signals.items():  # (what they read before is not how it is now)
                 signal.mended(level if self.last is not None and self.last["signal"] == name else None)
         else:
-            self.wait = min(2 * self.wait, self.WAIT_MAX) if self.wait else self.WAIT
+            first = self.GAP if way and rebase else self.WAIT
+            self.wait = min(2 * self.wait, self.WAIT_MAX) if self.wait else first
             self.next = now + self.wait
+        if met:
+            self.soon, self.met_t = (self.soon + 1 if now - self.met_t < self.SOON else 1), now
+        elif way and (mended or rebase):
+            self.soon = 0
         if rebase and self.last is not None:
-            self.signals[self.last["signal"]].rebase()
+            self.signals[self.last["signal"]].rebase(level)

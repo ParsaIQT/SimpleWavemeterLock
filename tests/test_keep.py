@@ -205,11 +205,12 @@ def test_the_fringes_amplitudes_serve_where_there_are_no_patterns():
 def shg_bench(seed, into=0.15, way=1, **hop):
     """An SHG master (near: its next mode close by), its DLC pro locking it to its cavity and its SHG cavity to it,
     drifted `into` of the way from where a second mode begins to where it hops, at the top of its mode (way +1) or
-    the bottom: (rig, lock, p, what its watch would say)."""
+    the bottom: (rig, lock, p, what its watch would say). With probe, unless told: either way tried, as here; as it
+    comes, its SHG signal is watched as by hand (test_taps.py)."""
     laser, _ = near_ecdl(seed)
     rig, locked = _locked(laser, seed, shg=True, lockpoints=True)
     p = HopParams(enabled=True, i_nom=I0, cavity=True, shg=True, opt_i=I0, opt_v=V0, opt_shg=rig.shg_usual,
-                  shg_lock=rig.shg_usual, i_below=2.0, **hop)
+                  shg_lock=rig.shg_usual, i_below=2.0, **{"probe": True, **hop})
     if into:
         edge, full = laser.zone(way)
         laser.nudge(laser.misalignment(laser.m, rig.V + locked.dv, rig.act) - way * (edge + into * (full - edge)))
@@ -272,10 +273,9 @@ def test_the_wrong_way_first_it_turns_round_the_moment_its_signal_falls():
     assert rig.second_mode() == 0.0 and locked.locked()
 
 
-@pytest.mark.parametrize("probe,far", [(False, 1), (True, Recenter.KEEP_PROBES[-1])])
-def test_a_signal_low_for_another_reason_is_left_alone_and_taken_for_what_it_is(probe, far):
-    """(As it comes, one probe either way and no further; with probe, twice and four times as far, as before.)"""
-    rig, locked, p, alarm = shg_bench(2, into=0.0, probe=probe)
+def test_a_signal_low_for_another_reason_is_left_alone_and_taken_for_what_it_is():
+    """A probe either way, twice and four times as far, and back."""
+    rig, locked, p, alarm = shg_bench(2, into=0.0)
     locked.shg_h *= 0.95  # (its TA weaker, its SHG cavity's alignment: 5 % less, whatever the current)
     xs = []
     for _ in range(20):
@@ -285,7 +285,7 @@ def test_a_signal_low_for_another_reason_is_left_alone_and_taken_for_what_it_is(
     r, rec = keeping(rig, p, alarm)
     assert r.state == "done" and not rec.kept["mended"] and rec.kept["why"] == "the current makes no difference"
     w = only_the_current(rig)
-    far *= Recenter.KEEP_PROBE
+    far = Recenter.KEEP_PROBES[-1] * Recenter.KEEP_PROBE
     assert rig.I == pytest.approx(I0) and max(abs(x - I0) for x in w) == pytest.approx(far)  # (tried, and back)
     assert "not its mode's doing" in r.result.summary and locked.locked()
 
@@ -600,7 +600,8 @@ def test_a_narrow_mode_is_left_in_the_middle_of_where_its_signal_is_as_it_should
     laser, _ = near_ecdl(2)
     laser.hysteresis, laser.multimode = 0.1 * laser.fsr, laser.fsr / 2 - 0.07
     rig, locked = _locked(laser, 2, shg=True, lockpoints=True)
-    p = HopParams(enabled=True, i_nom=I0, cavity=True, shg=True, shg_lock=rig.shg_usual, i_below=2.0, keep_back=0.12)
+    p = HopParams(enabled=True, i_nom=I0, cavity=True, shg=True, shg_lock=rig.shg_usual, i_below=2.0, keep_back=0.12,
+                  probe=True)
     edge, full = laser.zone(1)
     assert edge == pytest.approx(0.07)
     laser.nudge(laser.misalignment(laser.m, rig.V + locked.dv, rig.act) - (edge + 0.1 * (full - edge)))
@@ -1025,7 +1026,7 @@ def test_a_laser_its_dlc_pro_locks_left_on_another_peak_by_a_keeping_is_relocked
     try:
         dlc, shg = demo.dlcs[2], demo.laser(demo.SHG)
         hook["lock"] = shg.lock
-        e, ch = hop_engine(demo, demo.SHG, dlc.key, 1, dict(enabled=True, cavity=True, shg=True, keep=True))
+        e, ch = hop_engine(demo, demo.SHG, dlc.key, 1, dict(enabled=True, cavity=True, shg=True, keep=True, probe=True))
         try:
             e.engage(demo.SHG)
             assert wait_for(lambda: ch.guard.armed and ch.cavity_on and ch.shg_txt == "locked", 5)

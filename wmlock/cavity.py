@@ -18,7 +18,11 @@ Peaks are characterised by their area (the sum of the samples above the floor) a
 height: a resonance only a few samples wide can be sampled anywhere between its top and its
 flank, which changes its height a lot and its area little. Its true height (its top, between
 samples) is had from its highest sample and its two neighbours (peak_top): what the SHG cavity
-locked to the laser would show, its intra-cavity signal's maximum. Where the scan turns, a resonance
+locked to the laser would show, its intra-cavity signal's maximum. But a scope may keep its peaks,
+each of its samples the most there was since the last (a DLC pro's does): then the highest sample
+is that height, to a per cent, and what is made of its neighbours, as high as the flanks beside
+them, is anything up to twice it. Which it is, the sweep's own main resonances tell, all of one
+height: scope_keeps(). Where the scan turns, a resonance
 can show cut short, or as two crossings run into one: such peaks are left out, where the scan
 voltage shows where it turns, and peaks that do not recur in the sweep are not taken for a
 second mode (each resonance is crossed sweeping up and again sweeping down, once per FSR).
@@ -131,7 +135,10 @@ class ModeCheck:
     height: float = 0.0    # of the biggest peak, above the floor
     floor: float = 0.0     # the level between resonances
     peaks: list = field(default_factory=list)  # [(index, height, area)], whole peaks only
-    top: float = 0.0       # the tallest peak's true height above the floor, between samples (peak_top)
+    top: float = 0.0       # the tallest peak's true height above the floor: between its samples (peak_top)...
+    between: float = 0.0   # ...(that height; top is the one below where the scope is known to keep its peaks)...
+    kept: float = 0.0      # ...or its highest sample
+    keeps: bool | None = None  # does the scope keep its peaks, by this sweep (scope_keeps; None: no telling)
 
     def split(self, area: float = 0.0):
         """(side, n_main): main peaks have at least MAIN of `area` (by default the biggest one's);
@@ -195,6 +202,26 @@ def peak_top(y, i: int, base: float) -> float:
     return min(1.0 / lowest, 2.0 * h) if lowest > 0 else h
 
 
+def scope_keeps(plain, between) -> bool | None:
+    """Does the scope keep its peaks (each sample the most there was since the last)? By resonances all as tall as each
+    other (one sweep's main ones, or the same one of two sweeps, nothing changed in between): their highest samples
+    (plain) and their tops between samples (between), above the floor. True: the plain ones agree, and what is made of
+    their neighbours does not; False: the other way round (it samples at points, a narrow resonance anywhere between
+    its top and its flank); None: no telling (one of them only, or neither way clearly better: wide resonances, say,
+    sampled well either way)."""
+    if len(plain) < 2 or min(plain) <= 0 or min(between) <= 0:
+        return None
+    a, b = ((max(h) - min(h)) / _median(h) for h in (plain, between))
+    return True if b > max(TOPS_APART, 3 * a) else False if a > max(PLAIN_APART, 3 * b) else None
+
+
+# resonances all of one height read as far apart as this (a part of it), and three times as far as the other way: not
+# the way to read them
+PLAIN_APART = 0.05  # by their highest samples (sampled at points: anywhere from the top of a narrow one to its flank)
+TOPS_APART = 0.10   # by their tops between samples (those scatter by 3 % or 4 % as it is; where the scope keeps its
+#                     peaks they are made out anything from once to twice as tall)
+
+
 def sweep(y, scan=None) -> ModeCheck:
     """Measure an SHG sweep (the intra-cavity signal, in acquisition order). Peaks cut off by
     the ends of the trace are left out, and with the scan voltage (scan: same samples) those
@@ -212,8 +239,10 @@ def sweep(y, scan=None) -> ModeCheck:
     if big.w <= 0:
         return ModeCheck()
     base = floor_level(y)
-    return ModeCheck(True, big.w, big.h, base, [(p.i, p.h, p.w) for p in whole],
-                     max(peak_top(y, p.i, base) for p in whole))
+    tops = [peak_top(y, p.i, base) for p in whole]
+    main = [k for k, p in enumerate(whole) if p.w >= MAIN * big.w]
+    return ModeCheck(True, big.w, big.h, base, [(p.i, p.h, p.w) for p in whole], max(tops), max(tops),
+                     max(p.h for p in whole), scope_keeps([whole[k].h for k in main], [tops[k] for k in main]))
 
 
 SIDE_DEFAULT = 0.2   # with nothing to compare to: a side peak bigger than this means multimode
