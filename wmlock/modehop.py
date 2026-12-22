@@ -4868,11 +4868,12 @@ class Recenter(CavitySteps):
         signal rises, looked at every EASE_N steps (the middle of the readings since the last look; rising steeply,
         the steps doubled up to big), until EASE_FLAT looks in a row bring no more, or EASE_MAX. level (V): not
         before it has been back up to that (a shallow dip rises slowly: two or three looks may bring next to
-        nothing), unless three times as many bring no more. Returns (its signal at first, the best, the set current
-        where it was back up (the first look within its noise of where it levelled off (the middle of the looks from
-        the best on), and up to level; not where the best was, which noise may put well down the top of its mode) or
-        None if it never rose (or never back up to level, or its signal collapsed), the looks), or None if it cannot
-        be read."""
+        nothing), unless three times as many bring no more: the best is up to it, or the middle of the looks since (the
+        best may be one that read a little low, and none after it higher by more than the noise). Returns (its signal
+        at first, the best, the set current where it was back up (the first look within its noise of where it levelled
+        off (the middle of the looks from the best on), and up to level; not where the best was, which noise may put
+        well down the top of its mode) or None if it never rose (with level: was never back up to it, however little
+        each look brought), or its signal collapsed, the looks), or None if it cannot be read."""
         p = self.p
         xs = yield from self.intra(self.EASE_N)
         if len(xs) < 2:
@@ -4884,8 +4885,12 @@ class Recenter(CavitySteps):
         start, step = self.I, unit
         floor = start - self.EASE_MAX
         best, best_i, best_k, flat, looks, at = base, None, 0, 0, [], []
+
+        def up() -> bool:
+            return level is None or best >= level or _median([m for _, m in at[best_k:]] or [best]) >= level
+
         while self.I > floor + 1e-9:
-            if flat >= self.EASE_FLAT and (level is None or best >= level) or flat >= 3 * self.EASE_FLAT:
+            if flat >= self.EASE_FLAT and up() or flat >= 3 * self.EASE_FLAT:
                 break  # (it stopped rising)
             seen = []
             for _ in range(self.EASE_N):
@@ -4907,11 +4912,11 @@ class Recenter(CavitySteps):
                 best, best_i, best_k, flat = m, self.I, len(at) - 1, 0
             else:
                 flat, step = flat + 1, unit
-        if best_i is None or level is not None and best < level:
+        if not up() or best_i is None and level is None:
             return base, best, None, looks
         flat_at = min(_median([m for _, m in at[best_k:]]), best)  # (where it levelled off)
         back = max(flat_at - 2 * rise, level if level is not None else -math.inf)
-        return base, best, next(i for i, m in at if m >= back), looks
+        return base, best, next((i for i, m in at if m >= back), None), looks
 
     def mend(self):
         """The SHG peak fell below catch_min of the optimum's (the piezo moved the mode away from the current): the

@@ -719,7 +719,7 @@ def test_the_lock_moves_the_current_along_with_the_piezo_as_it_tunes_it_not_as_i
         e.set_setpoint(1, detune(ch, -250))
         assert wait_for(lambda: not ch.follow.tuning, 20)
         dv, di = dlc.offset(1) - v0, dlc.current(1) - 149.8
-        assert dv < -0.5 and di == pytest.approx(-0.6 * dv, abs=0.02), (dv, di)
+        assert dv < -0.45 and di == pytest.approx(-0.6 * dv, abs=0.02), (dv, di)  # (250 MHz: 0.497 V)
         cfg = e.to_config()["channels"]["1"]["hop"]
         assert cfg["ff_set"] == -0.6 and cfg["ff_act"] == 0.0  # (kept: its recoveries go by it too)
         e.check_setup(1)

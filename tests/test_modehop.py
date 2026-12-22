@@ -2383,6 +2383,21 @@ def test_monte_carlo_upkeeps():
     assert sorted(ends)[len(ends) // 2] < 0.035, sorted(ends)
 
 
+@pytest.mark.parametrize("seed, below, noise", [(38, 0.2, 0.003), (219, 0.3, 0.003), (4, 0.05, 0.012),
+                                                (103, 0.3, 0.012)])
+def test_an_upkeep_whose_signal_came_back_up_little_by_little_is_not_put_back(seed, below, noise):
+    """Going down from the top of its mode its signal comes back up from a dip of 1 %: the one look that was higher than
+    the last by more than the noise may have read a little low (the first two), or none may be, each bringing a little
+    (the others, their noise four times as much). It was taken for not back up, though the looks after it were as high
+    as before, and the current put back where it began, well below the top."""
+    b, lock = upkeep_bench(below, seed=seed)
+    lock.shg_noise = noise
+    rec, r = upkeep(b)
+    assert r.state == "done", r.error
+    assert rec.upkept[3] and rec.upkept[2] > rec.upkept[0], rec.notes  # (back up; higher than where it began)
+    assert lock.locked() and b.single_mode() and 0.01 < below_second_mode(b, lock) < 0.04
+
+
 # ------------------------------------------- the catch with nothing but the wavemeter (a plain DL pro)
 WM_CATCH = HopParams(enabled=True, i_nom=I0, method="catch")
 
